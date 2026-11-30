@@ -409,8 +409,8 @@ const styles = StyleSheet.create({
     statusCard: {
         flexDirection: 'row',
         backgroundColor: '#1E1F24', // Grimsi kutu
-        borderRadius: 18,
-        padding: 16,
+        borderRadius: 24,
+        padding: 14,
         alignItems: 'center',
         justifyContent: 'space-between',
         marginBottom: 22,
@@ -423,7 +423,7 @@ const styles = StyleSheet.create({
     deviceIconBox: {
         width: 42,
         height: 42,
-        borderRadius: 12,
+        borderRadius: 10,
         backgroundColor: '#27282F', // Bir ton açık grimsi iç kutu
         alignItems: 'center',
         justifyContent: 'center',
@@ -490,8 +490,8 @@ const styles = StyleSheet.create({
     // ── Hero Kartı (Deck Mode) ────────────────────────────────────────────────
     heroCard: {
         backgroundColor: '#1E1F24', // Grimsi kutu
-        borderRadius: 20,
-        padding: 18,
+        borderRadius: 26,
+        padding: 16,
         marginBottom: 24,
     },
     heroBodyRow: {
@@ -511,7 +511,7 @@ const styles = StyleSheet.create({
     heroIconBox: {
         width: 48,
         height: 48,
-        borderRadius: 14,
+        borderRadius: 10,
         backgroundColor: '#27282F',
         alignItems: 'center',
         justifyContent: 'center',
@@ -582,7 +582,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#1E1F24',
         borderTopLeftRadius: 28,
         borderTopRightRadius: 28,
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
         paddingTop: 8,
     },
     sheetHandleWrap: {

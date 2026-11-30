@@ -1262,7 +1262,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0, 0, 0, 0.7)',
         paddingHorizontal: 6,
         paddingVertical: 2,
-        borderRadius: 6,
+        borderRadius: 12,
         alignItems: 'center',
         zIndex: 3,
     },
@@ -1480,7 +1480,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#1E1F24',
         paddingVertical: 12,
         paddingHorizontal: 24,
-        borderRadius: 30,
+        borderRadius: 34,
     },
     volBtn: {
         width: 44,

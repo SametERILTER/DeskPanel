@@ -256,9 +256,9 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: '#1E1F24',
-        paddingHorizontal: 12,
+        paddingHorizontal: 10,
         paddingVertical: 8,
-        borderRadius: 14,
+        borderRadius: 16,
         gap: 10,
     },
     backButton: {

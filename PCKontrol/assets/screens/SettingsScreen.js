@@ -1091,8 +1091,8 @@ const styles = StyleSheet.create({
     },
     card: { 
         backgroundColor: '#1E1F24', // Grimsi kutu
-        padding: 16, 
-        borderRadius: 18, 
+        padding: 14, 
+        borderRadius: 26, 
         marginBottom: 20 
     },
     label: { 
@@ -1166,7 +1166,7 @@ const styles = StyleSheet.create({
     modeToggleRow: {
         flexDirection: 'row',
         backgroundColor: '#27282F',
-        borderRadius: 12,
+        borderRadius: 14,
         padding: 4,
         gap: 6
     },
@@ -1612,7 +1612,7 @@ const styles = StyleSheet.create({
     livePreviewStage: {
         width: '100%',
         backgroundColor: '#131418',
-        borderRadius: 16,
+        borderRadius: 28,
         paddingVertical: 18,
         alignItems: 'center',
         justifyContent: 'center',
@@ -1673,7 +1673,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0, 0, 0, 0.7)',
         paddingHorizontal: 6,
         paddingVertical: 2,
-        borderRadius: 6,
+        borderRadius: 12,
         alignItems: 'center',
         zIndex: 3,
     },

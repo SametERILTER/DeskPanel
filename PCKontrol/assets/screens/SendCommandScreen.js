@@ -279,9 +279,9 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: '#1E1F24',
-        borderRadius: 16,
+        borderRadius: 20,
         paddingLeft: 16,
-        paddingRight: 8,
+        paddingRight: 7,
         height: 56,
     },
     input: {
@@ -294,7 +294,7 @@ const styles = StyleSheet.create({
     sendButton: {
         width: 42,
         height: 42,
-        borderRadius: 12,
+        borderRadius: 13,
         backgroundColor: '#FFFFFF',
         justifyContent: 'center',
         alignItems: 'center',

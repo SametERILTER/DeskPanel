@@ -266,8 +266,8 @@ const styles = StyleSheet.create({
     },
     card: {
         backgroundColor: '#1E1F24',
-        borderRadius: 20,
-        padding: 20,
+        borderRadius: 26,
+        padding: 16,
     },
     title: {
         color: '#FFFFFF',
@@ -284,7 +284,7 @@ const styles = StyleSheet.create({
     },
     inputContainer: {
         backgroundColor: '#27282F',
-        borderRadius: 16,
+        borderRadius: 12,
         padding: 14,
         marginBottom: 16,
     },
@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
         width: '100%',
         backgroundColor: '#FFFFFF',
         height: 52,
-        borderRadius: 14,
+        borderRadius: 12,
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#1E1F24',
         borderTopLeftRadius: 28,
         borderTopRightRadius: 28,
-        paddingHorizontal: 22,
+        paddingHorizontal: 16,
         paddingTop: 12,
     },
     sheetHandleWrap: {
@@ -376,7 +376,7 @@ const styles = StyleSheet.create({
     volBtn: {
         flex: 1,
         height: 60,
-        borderRadius: 16,
+        borderRadius: 12,
         backgroundColor: '#27282F',
         justifyContent: 'center',
         alignItems: 'center',
