@@ -33,6 +33,20 @@ const getPresetCommands = (t) => [
     { label: t('settings.preset_screenoff'), value: 'powershell (Add-Type -MemberDefinition "[DllImport(\\"user32.dll\\")] public static extern int SendMessage(int hWnd, uint Msg, int wParam, int lParam);" -Name "W" -PassThru)::SendMessage(0xffff, 0x0112, 0xf170, 2)' },
 ];
 
+const getDarkerColor = (color) => {
+    if (!color || typeof color !== 'string' || !color.startsWith('#')) return '#101216';
+    let c = color.substring(1);
+    if (c.length === 3) c = c.split('').map(x => x + x).join('');
+    if (c.length === 6) {
+        const num = parseInt(c, 16);
+        const r = Math.max(0, Math.floor(((num >> 16) & 255) * 0.44));
+        const g = Math.max(0, Math.floor(((num >> 8) & 255) * 0.44));
+        const b = Math.max(0, Math.floor((num & 255) * 0.44));
+        return `rgb(${r}, ${g}, ${b})`;
+    }
+    return '#101216';
+};
+
 const SettingsScreen = () => {
     const { t, i18n } = useTranslation();
     const insets = useSafeAreaInsets();
@@ -62,6 +76,7 @@ const SettingsScreen = () => {
     const [installedApps, setInstalledApps] = useState([]);
     const [isLoadingApps, setIsLoadingApps] = useState(false);
     const [isAppModalVisible, setIsAppModalVisible] = useState(false);
+    const [appSearchQuery, setAppSearchQuery] = useState('');
 
     useEffect(() => {
         if (newBtnType === 'app' && installedApps.length === 0) {
@@ -600,6 +615,63 @@ const SettingsScreen = () => {
                         </View>
 
                         <ScrollView showsVerticalScrollIndicator={false}>
+                            {/* Canlı Buton Önizlemesi */}
+                            <View style={styles.livePreviewSection}>
+                                <Text style={styles.livePreviewLabel}>{t('settings.btn_preview')}</Text>
+                                <View style={styles.livePreviewStage}>
+                                    <View style={[styles.liveDeckBtnBase, { backgroundColor: getDarkerColor(newBtnColor) }]}>
+                                        <View style={[styles.liveDeckBtnFace, { backgroundColor: newBtnColor }]}>
+                                            {newBtnImage ? (
+                                                newBtnImageFit === 'cover' ? (
+                                                    <>
+                                                        <Image
+                                                            source={{ uri: newBtnImage }}
+                                                            style={styles.liveDeckBtnImageCover}
+                                                            resizeMode="cover"
+                                                        />
+                                                        <View style={styles.liveDeckBtnHighlight} pointerEvents="none" />
+                                                        {Boolean(newBtnTitle.trim()) && (
+                                                            <View style={styles.liveDeckBtnLabelCoverBadge}>
+                                                                <Text style={styles.liveDeckBtnLabelCover} numberOfLines={1}>
+                                                                    {newBtnTitle}
+                                                                </Text>
+                                                            </View>
+                                                        )}
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <View style={styles.liveDeckBtnHighlight} pointerEvents="none" />
+                                                        <Image
+                                                            source={{ uri: newBtnImage }}
+                                                            style={[
+                                                                styles.liveDeckBtnImage,
+                                                                !newBtnTitle.trim() && styles.liveDeckBtnImageNoTitle,
+                                                            ]}
+                                                            resizeMode="contain"
+                                                        />
+                                                        {Boolean(newBtnTitle.trim()) && (
+                                                            <Text style={styles.liveDeckBtnLabel} numberOfLines={2}>
+                                                                {newBtnTitle}
+                                                            </Text>
+                                                        )}
+                                                    </>
+                                                )
+                                            ) : (
+                                                <>
+                                                    <View style={styles.liveDeckBtnHighlight} pointerEvents="none" />
+                                                    <FontAwesome5 name={newBtnIcon} size={24} color="#FFFFFF" />
+                                                    {Boolean(newBtnTitle.trim()) && (
+                                                        <Text style={styles.liveDeckBtnLabel} numberOfLines={2}>
+                                                            {newBtnTitle}
+                                                        </Text>
+                                                    )}
+                                                </>
+                                            )}
+                                        </View>
+                                    </View>
+                                </View>
+                            </View>
+
                             {/* Buton İsmi */}
                             <View style={styles.inputGroup}>
                                 <Text style={styles.label}>
@@ -810,13 +882,19 @@ const SettingsScreen = () => {
                 animationType="slide" 
                 transparent={true} 
                 visible={isAppModalVisible}
-                onRequestClose={() => setIsAppModalVisible(false)}
+                onRequestClose={() => {
+                    setIsAppModalVisible(false);
+                    setAppSearchQuery('');
+                }}
             >
                 <View style={styles.modalOverlay}>
                     <TouchableOpacity
                         style={StyleSheet.absoluteFill}
                         activeOpacity={1}
-                        onPress={() => setIsAppModalVisible(false)}
+                        onPress={() => {
+                            setIsAppModalVisible(false);
+                            setAppSearchQuery('');
+                        }}
                     />
                     <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 20) }]}>
                         <View style={styles.sheetHandleWrap}>
@@ -825,9 +903,39 @@ const SettingsScreen = () => {
 
                         <View style={styles.modalHeader}>
                             <Text style={styles.modalTitle}>{t('settings.sel_app_title')}</Text>
-                            <TouchableOpacity onPress={() => setIsAppModalVisible(false)} style={styles.modalCloseButton} activeOpacity={0.7}>
+                            <TouchableOpacity
+                                onPress={() => {
+                                    setIsAppModalVisible(false);
+                                    setAppSearchQuery('');
+                                }}
+                                style={styles.modalCloseButton}
+                                activeOpacity={0.7}
+                            >
                                 <FontAwesome5 name="times" size={13} color="#94A3B8" />
                             </TouchableOpacity>
+                        </View>
+
+                        {/* Uygulama Arama Çubuğu */}
+                        <View style={styles.appSearchBox}>
+                            <FontAwesome5 name="search" size={13} color="#717684" style={{ marginRight: 10 }} />
+                            <TextInput
+                                style={styles.appSearchInput}
+                                value={appSearchQuery}
+                                onChangeText={setAppSearchQuery}
+                                placeholder={t('settings.search_app_ph')}
+                                placeholderTextColor="#555966"
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                            />
+                            {appSearchQuery.length > 0 && (
+                                <TouchableOpacity
+                                    onPress={() => setAppSearchQuery('')}
+                                    style={styles.appSearchClear}
+                                    activeOpacity={0.7}
+                                >
+                                    <FontAwesome5 name="times-circle" size={14} color="#717684" />
+                                </TouchableOpacity>
+                            )}
                         </View>
                         
                         {isLoadingApps ? (
@@ -835,34 +943,50 @@ const SettingsScreen = () => {
                                 {t('settings.loading_apps')}
                             </Text>
                         ) : (
-                            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
-                                {installedApps.map((app, idx) => {
-                                    const isSel = newBtnAction === `shell:AppsFolder\\${app.AppID}`;
-                                    return (
-                                        <TouchableOpacity 
-                                            key={idx} 
-                                            style={[styles.appListItem, isSel && styles.appListItemActive]}
-                                            onPress={() => {
-                                                setNewBtnAction(`shell:AppsFolder\\${app.AppID}`);
-                                                setNewBtnTitle(app.Name);
-                                                setIsAppModalVisible(false);
-                                            }}
-                                            activeOpacity={0.7}
-                                        >
-                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                                <FontAwesome5 
-                                                    name="windows" 
-                                                    size={16} 
-                                                    color={isSel ? '#FFFFFF' : '#717684'} 
-                                                    style={{ marginRight: 15 }} 
-                                                />
-                                                <Text style={[styles.appListText, isSel && styles.appListTextActive]}>
-                                                    {app.Name}
-                                                </Text>
-                                            </View>
-                                        </TouchableOpacity>
-                                    );
-                                })}
+                            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} keyboardShouldPersistTaps="handled">
+                                {(() => {
+                                    const q = appSearchQuery.trim().toLocaleLowerCase();
+                                    const filteredApps = q
+                                        ? installedApps.filter(app => (app.Name || '').toLocaleLowerCase().includes(q))
+                                        : installedApps;
+
+                                    if (filteredApps.length === 0) {
+                                        return (
+                                            <Text style={{ color: '#717684', marginVertical: 30, textAlign: 'center', fontFamily: 'PlusJakartaSans_500Medium', fontSize: 13 }}>
+                                                {t('settings.no_app_found')}
+                                            </Text>
+                                        );
+                                    }
+
+                                    return filteredApps.map((app, idx) => {
+                                        const isSel = newBtnAction === `shell:AppsFolder\\${app.AppID}`;
+                                        return (
+                                            <TouchableOpacity 
+                                                key={`${app.AppID || idx}`} 
+                                                style={[styles.appListItem, isSel && styles.appListItemActive]}
+                                                onPress={() => {
+                                                    setNewBtnAction(`shell:AppsFolder\\${app.AppID}`);
+                                                    setNewBtnTitle(app.Name);
+                                                    setIsAppModalVisible(false);
+                                                    setAppSearchQuery('');
+                                                }}
+                                                activeOpacity={0.7}
+                                            >
+                                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                    <FontAwesome5 
+                                                        name="windows" 
+                                                        size={16} 
+                                                        color={isSel ? '#FFFFFF' : '#717684'} 
+                                                        style={{ marginRight: 15 }} 
+                                                    />
+                                                    <Text style={[styles.appListText, isSel && styles.appListTextActive]}>
+                                                        {app.Name}
+                                                    </Text>
+                                                </View>
+                                            </TouchableOpacity>
+                                        );
+                                    });
+                                })()}
                             </ScrollView>
                         )}
                     </View>
@@ -1453,6 +1577,120 @@ const styles = StyleSheet.create({
     appListTextActive: {
         color: '#FFFFFF',
         fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    appSearchBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#27282F',
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        height: 44,
+        marginBottom: 14,
+    },
+    appSearchInput: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_500Medium',
+        fontSize: 14,
+        paddingVertical: 0,
+    },
+    appSearchClear: {
+        padding: 4,
+        marginLeft: 6,
+    },
+    livePreviewSection: {
+        alignItems: 'center',
+        marginBottom: 18,
+    },
+    livePreviewLabel: {
+        color: '#717684',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 10.5,
+        letterSpacing: 1.2,
+        marginBottom: 10,
+    },
+    livePreviewStage: {
+        width: '100%',
+        backgroundColor: '#131418',
+        borderRadius: 16,
+        paddingVertical: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    liveDeckBtnBase: {
+        width: 112,
+        height: 92,
+        borderRadius: 20,
+        paddingBottom: 5,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.35,
+        shadowRadius: 6,
+        elevation: 6,
+    },
+    liveDeckBtnFace: {
+        flex: 1,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+    },
+    liveDeckBtnHighlight: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: '42%',
+        backgroundColor: 'rgba(255, 255, 255, 0.1)',
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+        zIndex: 2,
+    },
+    liveDeckBtnImage: {
+        width: 44,
+        height: 44,
+        borderRadius: 10,
+        marginBottom: 3,
+    },
+    liveDeckBtnImageNoTitle: {
+        width: 60,
+        height: 60,
+        borderRadius: 14,
+        marginBottom: 0,
+    },
+    liveDeckBtnImageCover: {
+        ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
+    },
+    liveDeckBtnLabelCoverBadge: {
+        position: 'absolute',
+        bottom: 5,
+        left: 6,
+        right: 6,
+        backgroundColor: 'rgba(0, 0, 0, 0.7)',
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 6,
+        alignItems: 'center',
+        zIndex: 3,
+    },
+    liveDeckBtnLabelCover: {
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 10,
+        textAlign: 'center',
+    },
+    liveDeckBtnLabel: {
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 11,
+        textAlign: 'center',
+        marginTop: 5,
+        lineHeight: 14,
+        letterSpacing: -0.2,
     }
 });
 
