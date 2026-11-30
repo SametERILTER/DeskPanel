@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
     View,
     Text,
@@ -7,13 +7,19 @@ import {
     FlatList,
     Alert,
     ActivityIndicator,
+    Platform,
+    Share,
 } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
 import { getAuthHeaders } from '../../utils/api';
+
+const DOWNLOAD_DIR_KEY = '@download_dir_uri';
 
 const FileExplorerScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -22,6 +28,28 @@ const FileExplorerScreen = ({ navigation }) => {
     const [currentPath, setCurrentPath] = useState('');
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(false);
+
+    // Çoklu seçim modu
+    const [selectMode, setSelectMode] = useState(false);
+    const [selectedPaths, setSelectedPaths] = useState([]);
+
+    // Üst bar indirme durumu (tek veya çoklu dosya)
+    const [downloadState, setDownloadState] = useState({
+        status: 'idle', // 'idle' | 'downloading' | 'done' | 'error'
+        currentName: '',
+        currentIndex: 0,
+        totalCount: 0,
+        progress: 0,
+        bytesWritten: 0,
+        bytesTotal: 0,
+    });
+
+    const queueRef = useRef([]);
+    const isDownloadingRef = useRef(false);
+    const totalQueuedRef = useRef(0);
+    const completedCountRef = useRef(0);
+    const activeDownloadRef = useRef(null);
+    const cancelledRef = useRef(false);
 
     useEffect(() => {
         if (!isLoaded) return;
@@ -36,6 +64,8 @@ const FileExplorerScreen = ({ navigation }) => {
 
     const fetchDrives = async (url) => {
         setLoading(true);
+        setSelectMode(false);
+        setSelectedPaths([]);
         try {
             const res = await fetch(`${url}/drives`, { headers: getAuthHeaders(token) });
             if (res.ok) {
@@ -63,6 +93,8 @@ const FileExplorerScreen = ({ navigation }) => {
             return;
         }
         setLoading(true);
+        setSelectMode(false);
+        setSelectedPaths([]);
         try {
             const res = await fetch(`${url}/list-dir?path=${encodeURIComponent(path)}`, { headers: getAuthHeaders(token) });
             if (res.ok) {
@@ -85,22 +117,29 @@ const FileExplorerScreen = ({ navigation }) => {
         }
     };
 
+    const getFullPath = (item) => {
+        if (item.isDrive) return item.name;
+        return currentPath.endsWith('\\')
+            ? currentPath + item.name
+            : currentPath + '\\' + item.name;
+    };
+
     const handleItemPress = (item) => {
+        if (selectMode && !item.isDir && !item.isDrive) {
+            const fullPath = getFullPath(item);
+            setSelectedPaths(prev =>
+                prev.includes(fullPath)
+                    ? prev.filter(p => p !== fullPath)
+                    : [...prev, fullPath]
+            );
+            return;
+        }
+
         if (item.isDir || item.isDrive) {
-            let newPath = '';
-            if (item.isDrive) {
-                newPath = item.name;
-            } else {
-                newPath = currentPath.endsWith('\\') 
-                    ? currentPath + item.name 
-                    : currentPath + '\\' + item.name;
-            }
+            const newPath = getFullPath(item);
             fetchDir(newPath);
         } else {
-            const fullPath = currentPath.endsWith('\\') 
-                ? currentPath + item.name 
-                : currentPath + '\\' + item.name;
-            openFile(fullPath);
+            openFile(getFullPath(item));
         }
     };
 
@@ -127,7 +166,7 @@ const FileExplorerScreen = ({ navigation }) => {
         if (newPath.length === 2 && newPath[1] === ':') {
             newPath += '\\';
         }
-        
+
         if (!newPath) {
             setCurrentPath('');
             fetchDrives(baseUrl);
@@ -137,11 +176,7 @@ const FileExplorerScreen = ({ navigation }) => {
     };
 
     const deleteItem = (item) => {
-        const fullPath = item.isDrive 
-            ? item.name 
-            : currentPath.endsWith('\\') 
-                ? currentPath + item.name 
-                : currentPath + '\\' + item.name;
+        const fullPath = getFullPath(item);
 
         Alert.alert(
             t('files.warning'),
@@ -171,14 +206,210 @@ const FileExplorerScreen = ({ navigation }) => {
         );
     };
 
-    const formatBytes = (bytes, decimals = 2) => {
-        if (!+bytes) return '0 Bytes';
+    const getAndroidDownloadDir = async () => {
+        let dirUri = await AsyncStorage.getItem(DOWNLOAD_DIR_KEY);
+        if (!dirUri) {
+            const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+            if (perm.granted) {
+                dirUri = perm.directoryUri;
+                await AsyncStorage.setItem(DOWNLOAD_DIR_KEY, dirUri);
+            }
+        }
+        return dirUri;
+    };
+
+    const saveDownloadedFile = async (cacheUri, fileName) => {
+        if (Platform.OS === 'android' && FileSystem.StorageAccessFramework) {
+            let dirUri = await getAndroidDownloadDir();
+            if (dirUri) {
+                try {
+                    const base64 = await FileSystem.readAsStringAsync(cacheUri, {
+                        encoding: FileSystem.EncodingType.Base64,
+                    });
+                    const destUri = await FileSystem.StorageAccessFramework.createFileAsync(
+                        dirUri,
+                        fileName,
+                        'application/octet-stream'
+                    );
+                    await FileSystem.writeAsStringAsync(destUri, base64, {
+                        encoding: FileSystem.EncodingType.Base64,
+                    });
+                    await FileSystem.deleteAsync(cacheUri, { idempotent: true });
+                    return destUri;
+                } catch {
+                    await AsyncStorage.removeItem(DOWNLOAD_DIR_KEY);
+                }
+            }
+        }
+
+        const docUri = `${FileSystem.documentDirectory}${Date.now()}_${fileName}`;
+        await FileSystem.moveAsync({ from: cacheUri, to: docUri });
+        if (Platform.OS === 'ios') {
+            Share.share({ url: docUri }).catch(() => {});
+        }
+        return docUri;
+    };
+
+    const processDownloadQueue = async () => {
+        if (isDownloadingRef.current) return;
+        isDownloadingRef.current = true;
+        cancelledRef.current = false;
+
+        let hadError = false;
+
+        while (queueRef.current.length > 0 && !cancelledRef.current) {
+            const nextFile = queueRef.current.shift();
+            const currentIndex = completedCountRef.current + 1;
+            const totalCount = totalQueuedRef.current;
+
+            setDownloadState({
+                status: 'downloading',
+                currentName: nextFile.name,
+                currentIndex,
+                totalCount,
+                progress: 0,
+                bytesWritten: 0,
+                bytesTotal: nextFile.size || 0,
+            });
+
+            const safeName = nextFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const cacheUri = `${FileSystem.cacheDirectory}dl_${Date.now()}_${safeName}`;
+            const downloadUrl = `${baseUrl}/download?path=${encodeURIComponent(nextFile.path)}`;
+
+            try {
+                const resumable = FileSystem.createDownloadResumable(
+                    downloadUrl,
+                    cacheUri,
+                    { headers: getAuthHeaders(token) },
+                    ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+                        const expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (nextFile.size || 0);
+                        const ratio = expected > 0 ? Math.min(1, totalBytesWritten / expected) : 0;
+                        setDownloadState(prev => ({
+                            ...prev,
+                            totalCount: totalQueuedRef.current,
+                            progress: ratio,
+                            bytesWritten: totalBytesWritten,
+                            bytesTotal: expected,
+                        }));
+                    }
+                );
+
+                activeDownloadRef.current = resumable;
+                const result = await resumable.downloadAsync();
+                activeDownloadRef.current = null;
+
+                if (cancelledRef.current) {
+                    await FileSystem.deleteAsync(cacheUri, { idempotent: true });
+                    break;
+                }
+
+                if (!result || result.status < 200 || result.status >= 300) {
+                    throw new Error(`HTTP ${result?.status || 0}`);
+                }
+
+                await saveDownloadedFile(result.uri, nextFile.name);
+                completedCountRef.current += 1;
+            } catch (err) {
+                activeDownloadRef.current = null;
+                await FileSystem.deleteAsync(cacheUri, { idempotent: true }).catch(() => {});
+                if (!cancelledRef.current) {
+                    console.error('Download error:', err);
+                    hadError = true;
+                }
+            }
+        }
+
+        isDownloadingRef.current = false;
+
+        if (cancelledRef.current) {
+            setDownloadState({
+                status: 'idle',
+                currentName: '',
+                currentIndex: 0,
+                totalCount: 0,
+                progress: 0,
+                bytesWritten: 0,
+                bytesTotal: 0,
+            });
+            return;
+        }
+
+        const savedCount = completedCountRef.current;
+        setDownloadState(prev => ({
+            ...prev,
+            status: hadError && savedCount === 0 ? 'error' : 'done',
+            progress: hadError && savedCount === 0 ? 0 : 1,
+            totalCount: savedCount > 0 ? savedCount : prev.totalCount,
+        }));
+    };
+
+    const enqueueDownloads = (fileList) => {
+        if (!baseUrl || fileList.length === 0) return;
+
+        if (!isDownloadingRef.current) {
+            totalQueuedRef.current = 0;
+            completedCountRef.current = 0;
+        }
+
+        queueRef.current.push(...fileList);
+        totalQueuedRef.current += fileList.length;
+
+        processDownloadQueue();
+    };
+
+    const handleSingleDownload = (item) => {
+        enqueueDownloads([{
+            path: getFullPath(item),
+            name: item.name,
+            size: item.size || 0,
+        }]);
+    };
+
+    const handleDownloadSelected = () => {
+        const selectedFiles = items
+            .filter(item => !item.isDir && !item.isDrive && selectedPaths.includes(getFullPath(item)))
+            .map(item => ({
+                path: getFullPath(item),
+                name: item.name,
+                size: item.size || 0,
+            }));
+
+        if (selectedFiles.length === 0) return;
+        setSelectMode(false);
+        setSelectedPaths([]);
+        enqueueDownloads(selectedFiles);
+    };
+
+    const dismissOrCancelDownload = async () => {
+        if (downloadState.status === 'downloading') {
+            cancelledRef.current = true;
+            queueRef.current = [];
+            try {
+                await activeDownloadRef.current?.cancelAsync();
+            } catch {}
+        } else {
+            setDownloadState({
+                status: 'idle',
+                currentName: '',
+                currentIndex: 0,
+                totalCount: 0,
+                progress: 0,
+                bytesWritten: 0,
+                bytesTotal: 0,
+            });
+        }
+    };
+
+    const formatBytes = (bytes, decimals = 1) => {
+        if (!+bytes) return '0 B';
         const k = 1024;
         const dm = decimals < 0 ? 0 : decimals;
-        const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+        const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
         const i = Math.floor(Math.log(bytes) / Math.log(k));
         return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
     };
+
+    const hasFilesInDir = currentPath !== '' && items.some(i => !i.isDir && !i.isDrive);
 
     const renderItem = ({ item }) => {
         let iconName = 'file';
@@ -201,16 +432,26 @@ const FileExplorerScreen = ({ navigation }) => {
             else if (['exe', 'msi'].includes(ext)) { iconName = 'cog'; iconColor = '#9CA0AC'; }
         }
 
+        const fullPath = getFullPath(item);
+        const isSelected = selectMode && !item.isDir && !item.isDrive && selectedPaths.includes(fullPath);
+
         return (
-            <TouchableOpacity 
-                style={styles.itemContainer} 
+            <TouchableOpacity
+                style={[styles.itemContainer, isSelected && styles.itemContainerSelected]}
                 onPress={() => handleItemPress(item)}
                 onLongPress={() => !item.isDrive && deleteItem(item)}
                 activeOpacity={0.7}
             >
-                <View style={styles.itemIconBox}>
-                    <FontAwesome5 name={iconName} size={18} color={iconColor} solid={item.isDir || item.isDrive} />
-                </View>
+                {selectMode && !item.isDir && !item.isDrive ? (
+                    <View style={[styles.checkboxBox, isSelected && styles.checkboxBoxActive]}>
+                        {isSelected && <FontAwesome5 name="check" size={11} color="#080808" />}
+                    </View>
+                ) : (
+                    <View style={styles.itemIconBox}>
+                        <FontAwesome5 name={iconName} size={18} color={iconColor} solid={item.isDir || item.isDrive} />
+                    </View>
+                )}
+
                 <View style={styles.itemInfo}>
                     <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
                     {!item.isDrive && (
@@ -219,28 +460,47 @@ const FileExplorerScreen = ({ navigation }) => {
                         </Text>
                     )}
                 </View>
-                {!item.isDrive && (
-                    <TouchableOpacity 
-                        style={styles.deleteBtn} 
-                        onPress={() => deleteItem(item)}
-                        activeOpacity={0.7}
-                    >
-                        <FontAwesome5 name="trash-alt" size={13} color="#717684" />
-                    </TouchableOpacity>
+
+                {!item.isDrive && !selectMode && (
+                    <View style={styles.itemActions}>
+                        {!item.isDir && (
+                            <TouchableOpacity
+                                style={styles.actionIconBtn}
+                                onPress={() => handleSingleDownload(item)}
+                                activeOpacity={0.7}
+                            >
+                                <FontAwesome5 name="download" size={13} color="#38BDF8" />
+                            </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                            style={styles.actionIconBtn}
+                            onPress={() => deleteItem(item)}
+                            activeOpacity={0.7}
+                        >
+                            <FontAwesome5 name="trash-alt" size={13} color="#717684" />
+                        </TouchableOpacity>
+                    </View>
                 )}
             </TouchableOpacity>
         );
     };
 
+    const pct = Math.round(downloadState.progress * 100);
+    const barColor = downloadState.status === 'done'
+        ? '#22C55E'
+        : downloadState.status === 'error'
+            ? '#EF4444'
+            : '#38BDF8';
+
     return (
         <View style={styles.container}>
             <StatusBar style="light" />
-            
+
             {/* Üst Başlık */}
             <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 20, paddingBottom: 16 }]}>
                 <View style={styles.headerLeft}>
-                    <TouchableOpacity 
-                        onPress={() => navigation.goBack()} 
+                    <TouchableOpacity
+                        onPress={() => navigation.goBack()}
                         style={styles.backButton}
                         activeOpacity={0.7}
                     >
@@ -254,6 +514,56 @@ const FileExplorerScreen = ({ navigation }) => {
                 </View>
             </View>
 
+            {/* Gelen Dosya İndirme Durum Üst Barı */}
+            {downloadState.status !== 'idle' && (
+                <View style={styles.downloadBanner}>
+                    <View style={styles.downloadBannerTop}>
+                        <View style={styles.downloadBannerLeft}>
+                            <FontAwesome5
+                                name={
+                                    downloadState.status === 'done'
+                                        ? 'check-circle'
+                                        : downloadState.status === 'error'
+                                            ? 'exclamation-circle'
+                                            : 'arrow-circle-down'
+                                }
+                                size={15}
+                                color={barColor}
+                                style={{ marginRight: 10 }}
+                            />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.downloadFileName} numberOfLines={1}>
+                                    {downloadState.status === 'done'
+                                        ? t('files.download_saved', { count: downloadState.totalCount })
+                                        : downloadState.status === 'error'
+                                            ? t('files.download_err')
+                                            : downloadState.currentName}
+                                </Text>
+                                <Text style={styles.downloadMeta}>
+                                    {downloadState.status === 'downloading' && (
+                                        `${downloadState.totalCount > 1 ? `(${downloadState.currentIndex}/${downloadState.totalCount}) • ` : ''}${formatBytes(downloadState.bytesWritten)}${downloadState.bytesTotal > 0 ? ` / ${formatBytes(downloadState.bytesTotal)}` : ''}`
+                                    )}
+                                    {downloadState.status === 'done' && t('files.download_done')}
+                                </Text>
+                            </View>
+                        </View>
+
+                        <View style={styles.downloadBannerRight}>
+                            {downloadState.status === 'downloading' && (
+                                <Text style={[styles.downloadPct, { color: barColor }]}>{pct}%</Text>
+                            )}
+                            <TouchableOpacity onPress={dismissOrCancelDownload} style={styles.downloadCloseBtn} activeOpacity={0.7}>
+                                <FontAwesome5 name="times" size={12} color="#9CA0AC" />
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+
+                    <View style={styles.downloadTrack}>
+                        <View style={[styles.downloadFill, { width: `${pct}%`, backgroundColor: barColor }]} />
+                    </View>
+                </View>
+            )}
+
             {/* Dizin Yolu */}
             <View style={styles.pathContainer}>
                 {currentPath !== '' && (
@@ -266,6 +576,20 @@ const FileExplorerScreen = ({ navigation }) => {
                         {currentPath || t('files.drives')}
                     </Text>
                 </View>
+                {hasFilesInDir && (
+                    <TouchableOpacity
+                        style={[styles.selectModeBtn, selectMode && styles.selectModeBtnActive]}
+                        onPress={() => {
+                            setSelectMode(!selectMode);
+                            setSelectedPaths([]);
+                        }}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={[styles.selectModeText, selectMode && { color: '#080808' }]}>
+                            {selectMode ? t('files.cancel_select') : t('files.select_mode')}
+                        </Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             {/* Dosya / Klasör Listesi */}
@@ -279,13 +603,29 @@ const FileExplorerScreen = ({ navigation }) => {
                         renderItem={renderItem}
                         contentContainerStyle={[
                             styles.listContent,
-                            { paddingBottom: Math.max(insets.bottom, 16) + 30 }
+                            { paddingBottom: Math.max(insets.bottom, 16) + (selectMode && selectedPaths.length > 0 ? 90 : 30) }
                         ]}
                         showsVerticalScrollIndicator={false}
                         ListEmptyComponent={<Text style={styles.emptyText}>{t('files.empty_or_no_access')}</Text>}
                     />
                 )}
             </View>
+
+            {/* Çoklu Seçim İndirme Butonu */}
+            {selectMode && selectedPaths.length > 0 && (
+                <View style={[styles.multiDownloadBar, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+                    <TouchableOpacity
+                        style={styles.multiDownloadBtn}
+                        onPress={handleDownloadSelected}
+                        activeOpacity={0.85}
+                    >
+                        <FontAwesome5 name="download" size={14} color="#080808" style={{ marginRight: 8 }} />
+                        <Text style={styles.multiDownloadText}>
+                            {t('files.download_selected', { count: selectedPaths.length })}
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+            )}
         </View>
     );
 };
@@ -341,6 +681,66 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaSans_500Medium',
         color: '#9CA0AC',
     },
+    downloadBanner: {
+        marginHorizontal: 18,
+        marginBottom: 10,
+        backgroundColor: '#1E1F24',
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingTop: 10,
+        paddingBottom: 10,
+    },
+    downloadBannerTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 8,
+    },
+    downloadBannerLeft: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginRight: 10,
+    },
+    downloadFileName: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+    },
+    downloadMeta: {
+        color: '#9CA0AC',
+        fontSize: 11,
+        fontFamily: 'PlusJakartaSans_400Regular',
+        marginTop: 1,
+    },
+    downloadBannerRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    downloadPct: {
+        fontSize: 12,
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    downloadCloseBtn: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        backgroundColor: '#27282F',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    downloadTrack: {
+        width: '100%',
+        height: 4,
+        backgroundColor: '#27282F',
+        borderRadius: 2,
+        overflow: 'hidden',
+    },
+    downloadFill: {
+        height: '100%',
+        borderRadius: 2,
+    },
     pathContainer: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -368,6 +768,21 @@ const styles = StyleSheet.create({
         fontFamily: 'PlusJakartaSans_600SemiBold',
         fontSize: 13,
     },
+    selectModeBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 8,
+        backgroundColor: '#27282F',
+        marginLeft: 8,
+    },
+    selectModeBtnActive: {
+        backgroundColor: '#FFFFFF',
+    },
+    selectModeText: {
+        color: '#E2E8F0',
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+        fontSize: 11.5,
+    },
     content: {
         flex: 1,
     },
@@ -382,6 +797,9 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         marginBottom: 8,
     },
+    itemContainerSelected: {
+        backgroundColor: '#252834',
+    },
     itemIconBox: {
         width: 36,
         height: 36,
@@ -390,6 +808,19 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 12,
+    },
+    checkboxBox: {
+        width: 24,
+        height: 24,
+        borderRadius: 7,
+        backgroundColor: '#27282F',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 14,
+        marginLeft: 6,
+    },
+    checkboxBoxActive: {
+        backgroundColor: '#38BDF8',
     },
     itemInfo: {
         flex: 1,
@@ -405,14 +836,19 @@ const styles = StyleSheet.create({
         fontSize: 11.5,
         fontFamily: 'PlusJakartaSans_400Regular',
     },
-    deleteBtn: {
+    itemActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginLeft: 8,
+    },
+    actionIconBtn: {
         width: 32,
         height: 32,
         borderRadius: 8,
         backgroundColor: '#27282F',
         alignItems: 'center',
         justifyContent: 'center',
-        marginLeft: 8,
     },
     emptyText: {
         color: '#717684',
@@ -420,7 +856,29 @@ const styles = StyleSheet.create({
         marginTop: 50,
         fontFamily: 'PlusJakartaSans_500Medium',
         fontSize: 13,
-    }
+    },
+    multiDownloadBar: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        paddingHorizontal: 18,
+        paddingTop: 10,
+        backgroundColor: 'rgba(8, 8, 8, 0.94)',
+    },
+    multiDownloadBtn: {
+        backgroundColor: '#FFFFFF',
+        height: 48,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    multiDownloadText: {
+        color: '#080808',
+        fontSize: 14,
+        fontFamily: 'PlusJakartaSans_700Bold',
+    },
 });
 
 export default FileExplorerScreen;

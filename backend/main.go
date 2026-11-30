@@ -1796,6 +1796,26 @@ func main() {
 		fmt.Fprint(w, "Deleted")
 	})
 
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		filePath := r.URL.Query().Get("path")
+		if filePath == "" {
+			http.Error(w, "Path is required", http.StatusBadRequest)
+			return
+		}
+		info, err := os.Stat(filePath)
+		if err != nil {
+			http.Error(w, "File not found: "+err.Error(), http.StatusNotFound)
+			return
+		}
+		if info.IsDir() {
+			http.Error(w, "Cannot download a directory", http.StatusBadRequest)
+			return
+		}
+		fileName := filepath.Base(filePath)
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
+		http.ServeFile(w, r, filePath)
+	})
+
 	authToken = loadOrCreateAuthToken()
 
 	// Get Local IP

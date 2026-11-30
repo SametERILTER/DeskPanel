@@ -238,7 +238,14 @@
     "folder": "Folder",
     "title": "FILE EXPLORER",
     "drives": "Drives",
-    "empty_or_no_access": "This folder is empty or inaccessible."
+    "empty_or_no_access": "This folder is empty or inaccessible.",
+    "downloading": "Downloading",
+    "download_done": "Download complete",
+    "download_saved": "{{count}} file(s) saved",
+    "download_err": "Failed to download file.",
+    "download_selected": "Download ({{count}})",
+    "select_mode": "Select",
+    "cancel_select": "Cancel"
   },
   "file_transfer": {
     "ready": "Ready to Send",
