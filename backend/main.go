@@ -13,7 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"image/png"
+	"image/jpeg"
 	"io"
 	"log"
 	"net"
@@ -1275,8 +1275,15 @@ func main() {
 			return
 		}
 
+		quality := 75
+		if qStr := r.URL.Query().Get("quality"); qStr != "" {
+			if qVal, qErr := strconv.Atoi(qStr); qErr == nil && qVal >= 30 && qVal <= 95 {
+				quality = qVal
+			}
+		}
+
 		var buf bytes.Buffer
-		err = png.Encode(&buf, img)
+		err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality})
 		if err != nil {
 			http.Error(w, "Encode error: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -1287,6 +1294,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
 			"image": encoded,
+			"mime":  "image/jpeg",
 		})
 	})
 

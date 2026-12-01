@@ -277,7 +277,11 @@
     "loading": "Taking screenshot...",
     "empty": "No screenshot taken yet",
     "empty_sub": "Press the button below to capture a screenshot",
-    "button": "Take New Screenshot"
+    "button": "Take New Screenshot",
+    "live": "Live",
+    "save": "Save",
+    "saved": "Screenshot saved.",
+    "save_err": "Failed to save screenshot."
   },
   "statistics": {
     "title": "Statistics",

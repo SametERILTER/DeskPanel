@@ -6,14 +6,16 @@ import {
     TouchableOpacity,
     Image,
     ActivityIndicator,
-    Dimensions,
     Platform,
     Animated,
     PanResponder,
     Vibration,
+    Alert,
+    Share,
 } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as NavigationBar from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
@@ -21,14 +23,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { authFetch } from '../../utils/api';
 
+const DOWNLOAD_DIR_KEY = '@download_dir_uri';
+
 const ScreenShotScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
     const { t } = useTranslation();
     const [image, setImage] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [baseUrl, setBaseUrl] = useState('');
-    const tokenRef = useRef('');
+    const [isConnected, setIsConnected] = useState(false);
+    const [autoRefresh, setAutoRefresh] = useState(false);
     const [currentZoomLevel, setCurrentZoomLevel] = useState(1);
+
+    const tokenRef = useRef('');
+    const rawBase64Ref = useRef('');
+    const autoRefreshRef = useRef(false);
+    const liveTimerRef = useRef(null);
+    const isFetchingRef = useRef(false);
+    const isMountedRef = useRef(true);
 
     // Animasyon ve Zoom Değerleri
     const scale = useRef(new Animated.Value(1)).current;
@@ -43,6 +56,8 @@ const ScreenShotScreen = ({ navigation }) => {
     const lastTapTime = useRef(0);
 
     useEffect(() => {
+        isMountedRef.current = true;
+
         const unsubscribeFocus = navigation.addListener('focus', () => {
             if (Platform.OS === 'android' && NavigationBar?.setVisibilityAsync) {
                 try {
@@ -56,6 +71,10 @@ const ScreenShotScreen = ({ navigation }) => {
         });
 
         const unsubscribeBlur = navigation.addListener('blur', () => {
+            setAutoRefresh(false);
+            autoRefreshRef.current = false;
+            if (liveTimerRef.current) clearTimeout(liveTimerRef.current);
+
             if (Platform.OS === 'android' && NavigationBar?.setVisibilityAsync) {
                 try {
                     NavigationBar.setVisibilityAsync('visible');
@@ -69,6 +88,9 @@ const ScreenShotScreen = ({ navigation }) => {
         loadSettings();
 
         return () => {
+            isMountedRef.current = false;
+            autoRefreshRef.current = false;
+            if (liveTimerRef.current) clearTimeout(liveTimerRef.current);
             unsubscribeFocus();
             unsubscribeBlur();
         };
@@ -83,27 +105,9 @@ const ScreenShotScreen = ({ navigation }) => {
             if (savedIP && savedPort) {
                 const url = `http://${savedIP.trim()}:${savedPort.trim()}`;
                 setBaseUrl(url);
-                // Ekran açıldığında otomatik ekran görüntüsü çek
-                fetchScreenshot(url);
+                fetchScreenshot(url, false);
             }
         } catch {}
-    };
-
-    const fetchScreenshot = async (url = baseUrl) => {
-        if (!url || loading) return;
-        setLoading(true);
-        try {
-            const response = await authFetch(`${url}/screenshot`, {}, tokenRef.current);
-            const data = await response.json();
-            if (data && data.image) {
-                setImage(`data:image/png;base64,${data.image}`);
-                resetZoom();
-            }
-        } catch (error) {
-            console.error('Screenshot error:', error);
-        } finally {
-            setLoading(false);
-        }
     };
 
     // Zoom Sıfırlama
@@ -118,6 +122,111 @@ const ScreenShotScreen = ({ navigation }) => {
             Animated.spring(translateY, { toValue: 0, useNativeDriver: true, friction: 7 }),
         ]).start();
     }, [scale, translateX, translateY]);
+
+    const fetchScreenshot = useCallback(async (url = baseUrl, silent = false) => {
+        if (!url || isFetchingRef.current) return;
+        isFetchingRef.current = true;
+        if (!silent) setLoading(true);
+
+        try {
+            const quality = silent ? 60 : 80;
+            const response = await authFetch(`${url}/screenshot?quality=${quality}`, {}, tokenRef.current);
+            if (!response.ok) {
+                if (isMountedRef.current) setIsConnected(false);
+                return;
+            }
+            const data = await response.json();
+            if (data && data.image && isMountedRef.current) {
+                const mime = data.mime || 'image/jpeg';
+                rawBase64Ref.current = data.image;
+                setImage(`data:${mime};base64,${data.image}`);
+                setIsConnected(true);
+                if (!silent) {
+                    resetZoom();
+                }
+            }
+        } catch (error) {
+            if (isMountedRef.current) setIsConnected(false);
+            if (!silent) console.error('Screenshot error:', error);
+        } finally {
+            isFetchingRef.current = false;
+            if (!silent && isMountedRef.current) {
+                setLoading(false);
+            }
+            if (autoRefreshRef.current && isMountedRef.current) {
+                liveTimerRef.current = setTimeout(() => {
+                    fetchScreenshot(url, true);
+                }, 700);
+            }
+        }
+    }, [baseUrl, resetZoom]);
+
+    const toggleAutoRefresh = () => {
+        try { Vibration.vibrate(10); } catch {}
+        const next = !autoRefresh;
+        setAutoRefresh(next);
+        autoRefreshRef.current = next;
+
+        if (liveTimerRef.current) clearTimeout(liveTimerRef.current);
+        if (next && baseUrl) {
+            fetchScreenshot(baseUrl, true);
+        }
+    };
+
+    const handleSaveScreenshot = async () => {
+        if (!rawBase64Ref.current || saving) return;
+        try { Vibration.vibrate(12); } catch {}
+        setSaving(true);
+
+        const now = new Date();
+        const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const fileName = `screenshot_${stamp}.jpg`;
+
+        try {
+            if (Platform.OS === 'android' && FileSystem.StorageAccessFramework) {
+                let dirUri = await AsyncStorage.getItem(DOWNLOAD_DIR_KEY);
+                if (!dirUri) {
+                    const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+                    if (!perm.granted) {
+                        setSaving(false);
+                        return;
+                    }
+                    dirUri = perm.directoryUri;
+                    await AsyncStorage.setItem(DOWNLOAD_DIR_KEY, dirUri);
+                }
+
+                try {
+                    const destUri = await FileSystem.StorageAccessFramework.createFileAsync(
+                        dirUri,
+                        fileName,
+                        'image/jpeg'
+                    );
+                    await FileSystem.writeAsStringAsync(destUri, rawBase64Ref.current, {
+                        encoding: FileSystem.EncodingType.Base64,
+                    });
+                    Alert.alert(t('power.success'), t('screenshot.saved'));
+                    return;
+                } catch {
+                    await AsyncStorage.removeItem(DOWNLOAD_DIR_KEY);
+                }
+            }
+
+            const docUri = `${FileSystem.documentDirectory}${fileName}`;
+            await FileSystem.writeAsStringAsync(docUri, rawBase64Ref.current, {
+                encoding: FileSystem.EncodingType.Base64,
+            });
+            if (Platform.OS === 'ios') {
+                await Share.share({ url: docUri });
+            } else {
+                Alert.alert(t('power.success'), t('screenshot.saved'));
+            }
+        } catch (err) {
+            console.error('Save screenshot error:', err);
+            Alert.alert(t('deck.error'), t('screenshot.save_err'));
+        } finally {
+            setSaving(false);
+        }
+    };
 
     // Belirli bir Zoom seviyesine animasyonlu gitme
     const setZoom = useCallback((targetScale) => {
@@ -186,7 +295,6 @@ const ScreenShotScreen = ({ navigation }) => {
                 const touches = evt.nativeEvent.touches;
 
                 if (touches && touches.length === 2) {
-                    // İki parmakla Pinch-to-Zoom
                     const dist = calcDistance(touches);
                     if (lastDistance.current > 0) {
                         const factor = dist / lastDistance.current;
@@ -197,7 +305,6 @@ const ScreenShotScreen = ({ navigation }) => {
                     }
                     lastDistance.current = dist;
                 } else if (touches && touches.length === 1 && scaleVal.current > 1.05) {
-                    // Tek parmakla Pan (Görseli Kaydırma) - Sadece resim büyütüldüğünde
                     const dx = gestureState.dx - lastPan.current.x;
                     const dy = gestureState.dy - lastPan.current.y;
                     lastPan.current = { x: gestureState.dx, y: gestureState.dy };
@@ -211,7 +318,6 @@ const ScreenShotScreen = ({ navigation }) => {
             },
             onPanResponderRelease: () => {
                 lastDistance.current = 0;
-                // Eğer zoom 1'in altına indiyse 1'e geri yaylandır
                 if (scaleVal.current < 1) {
                     resetZoom();
                 }
@@ -241,8 +347,8 @@ const ScreenShotScreen = ({ navigation }) => {
                 <Text style={styles.headerTitle}>{t('screenshot.title')}</Text>
 
                 <View style={styles.statusPill}>
-                    <View style={[styles.statusDot, { backgroundColor: baseUrl ? '#22C55E' : '#EF4444' }]} />
-                    <Text style={styles.statusText}>{baseUrl ? (t('home.status_connected') || 'Bağlı') : (t('home.status_disconnected') || 'Bağlantı Yok')}</Text>
+                    <View style={[styles.statusDot, { backgroundColor: isConnected ? '#22C55E' : '#EF4444' }]} />
+                    <Text style={styles.statusText}>{isConnected ? (t('home.status_connected') || 'Bağlı') : (t('home.status_disconnected') || 'Bağlantı Yok')}</Text>
                 </View>
 
                 {currentZoomLevel > 1 && (
@@ -291,7 +397,7 @@ const ScreenShotScreen = ({ navigation }) => {
 
             {/* Ana Resim Görünümü (Tüm Ekranı Kaplayan & Zoomable) */}
             <View style={styles.viewport} {...panResponder.panHandlers}>
-                {loading ? (
+                {loading && !image ? (
                     <View style={styles.centerContainer}>
                         <ActivityIndicator size="large" color="#38BDF8" />
                         <Text style={styles.loadingText}>{t('screenshot.loading')}</Text>
@@ -313,6 +419,7 @@ const ScreenShotScreen = ({ navigation }) => {
                             source={{ uri: image }}
                             style={styles.fullImage}
                             resizeMode="contain"
+                            fadeDuration={0}
                         />
                     </Animated.View>
                 ) : (
@@ -326,7 +433,7 @@ const ScreenShotScreen = ({ navigation }) => {
                 )}
             </View>
 
-            {/* Alt Sağ Yenile / Ekran Görüntüsü Al Butonu */}
+            {/* Alt Sağ Aksiyon Barı (Canlı Mod + Kaydet + Yenile) */}
             <View style={[
                 styles.footer, 
                 { 
@@ -335,8 +442,37 @@ const ScreenShotScreen = ({ navigation }) => {
                 }
             ]}>
                 <TouchableOpacity
+                    style={[styles.secondaryActionBtn, autoRefresh && styles.liveBtnActive]}
+                    onPress={toggleAutoRefresh}
+                    activeOpacity={0.8}
+                >
+                    <View style={[styles.liveDot, { backgroundColor: autoRefresh ? '#22C55E' : '#717684' }]} />
+                    <Text style={[styles.secondaryActionText, autoRefresh && { color: '#FFFFFF' }]}>
+                        {t('screenshot.live')}
+                    </Text>
+                </TouchableOpacity>
+
+                {image && (
+                    <TouchableOpacity
+                        style={styles.secondaryActionBtn}
+                        onPress={handleSaveScreenshot}
+                        disabled={saving}
+                        activeOpacity={0.8}
+                    >
+                        {saving ? (
+                            <ActivityIndicator size="small" color="#E2E8F0" />
+                        ) : (
+                            <>
+                                <FontAwesome5 name="download" size={12} color="#E2E8F0" style={{ marginRight: 7 }} />
+                                <Text style={styles.secondaryActionText}>{t('screenshot.save')}</Text>
+                            </>
+                        )}
+                    </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
                     style={[styles.captureButton, loading && styles.disabledButton]}
-                    onPress={() => fetchScreenshot()}
+                    onPress={() => fetchScreenshot(baseUrl, false)}
                     disabled={loading}
                     activeOpacity={0.8}
                 >
@@ -483,6 +619,32 @@ const styles = StyleSheet.create({
     footer: {
         position: 'absolute',
         zIndex: 20,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    secondaryActionBtn: {
+        backgroundColor: 'rgba(30, 31, 36, 0.92)',
+        flexDirection: 'row',
+        paddingHorizontal: 14,
+        height: 42,
+        borderRadius: 12,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    liveBtnActive: {
+        backgroundColor: 'rgba(34, 197, 94, 0.2)',
+    },
+    liveDot: {
+        width: 7,
+        height: 7,
+        borderRadius: 3.5,
+        marginRight: 7,
+    },
+    secondaryActionText: {
+        color: '#E2E8F0',
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+        fontSize: 12.5,
     },
     captureButton: {
         backgroundColor: '#FFFFFF',

@@ -277,7 +277,11 @@
     "loading": "Görüntü alınıyor...",
     "empty": "Henüz görüntü alınmadı",
     "empty_sub": "Ekran görüntüsü almak için aşağıdaki butona basın",
-    "button": "Yeni Görüntü Al"
+    "button": "Yeni Görüntü Al",
+    "live": "Canlı",
+    "save": "Kaydet",
+    "saved": "Ekran görüntüsü kaydedildi.",
+    "save_err": "Ekran görüntüsü kaydedilemedi."
   },
   "statistics": {
     "title": "İstatistikler",
