@@ -9,6 +9,8 @@ import {
     ActivityIndicator,
     Platform,
     Share,
+    Modal,
+    TextInput,
 } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -30,9 +32,14 @@ const FileExplorerScreen = ({ navigation }) => {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(false);
 
-    // Çoklu seçim modu
+    // Çoklu seçim modu, arama, limit uyarısı ve yeniden adlandırma
     const [selectMode, setSelectMode] = useState(false);
     const [selectedPaths, setSelectedPaths] = useState([]);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [truncatedTotal, setTruncatedTotal] = useState(null);
+    const [renameItemTarget, setRenameItemTarget] = useState(null);
+    const [renameValue, setRenameValue] = useState('');
+    const [renaming, setRenaming] = useState(false);
 
     // Üst bar indirme durumu (tek veya çoklu dosya)
     const [downloadState, setDownloadState] = useState({
@@ -67,6 +74,8 @@ const FileExplorerScreen = ({ navigation }) => {
         setLoading(true);
         setSelectMode(false);
         setSelectedPaths([]);
+        setSearchQuery('');
+        setTruncatedTotal(null);
         try {
             const res = await authFetch(`${url}/drives`, {}, token);
             if (res.ok) {
@@ -96,9 +105,15 @@ const FileExplorerScreen = ({ navigation }) => {
         setLoading(true);
         setSelectMode(false);
         setSelectedPaths([]);
+        setSearchQuery('');
+        setTruncatedTotal(null);
         try {
             const res = await authFetch(`${url}/list-dir?path=${encodeURIComponent(path)}`, {}, token);
             if (res.ok) {
+                const isTruncated = res.headers?.get?.('X-List-Truncated') === '1';
+                const totalStr = res.headers?.get?.('X-Total-Count');
+                setTruncatedTotal(isTruncated ? (parseInt(totalStr, 10) || 500) : null);
+
                 const data = await res.json();
                 const sortedData = (data || []).sort((a, b) => {
                     if (a.isDir && !b.isDir) return -1;
@@ -205,6 +220,36 @@ const FileExplorerScreen = ({ navigation }) => {
                 }
             ]
         );
+    };
+
+    const openRenameModal = (item) => {
+        setRenameItemTarget(item);
+        setRenameValue(item.name);
+    };
+
+    const handleRenameSubmit = async () => {
+        const trimmed = renameValue.trim();
+        if (!renameItemTarget || !trimmed || renaming) return;
+        if (trimmed === renameItemTarget.name) {
+            setRenameItemTarget(null);
+            return;
+        }
+        setRenaming(true);
+        try {
+            const fullPath = getFullPath(renameItemTarget);
+            const res = await authFetch(
+                `${baseUrl}/rename-file?path=${encodeURIComponent(fullPath)}&newName=${encodeURIComponent(trimmed)}`,
+                {},
+                token
+            );
+            if (!res.ok) throw new Error('Rename failed');
+            setRenameItemTarget(null);
+            fetchDir(currentPath);
+        } catch {
+            Alert.alert(t('deck.error'), t('files.rename_err'));
+        } finally {
+            setRenaming(false);
+        }
     };
 
     const getAndroidDownloadDir = async () => {
@@ -491,6 +536,13 @@ const FileExplorerScreen = ({ navigation }) => {
                         )}
                         <TouchableOpacity
                             style={styles.actionIconBtn}
+                            onPress={() => openRenameModal(item)}
+                            activeOpacity={0.7}
+                        >
+                            <FontAwesome5 name="edit" size={12} color="#A0A5AF" />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.actionIconBtn}
                             onPress={() => deleteItem(item)}
                             activeOpacity={0.7}
                         >
@@ -609,13 +661,46 @@ const FileExplorerScreen = ({ navigation }) => {
                 )}
             </View>
 
+            {/* Dizin İçi Arama Çubuğu */}
+            {currentPath !== '' && (
+                <View style={styles.searchBox}>
+                    <FontAwesome5 name="search" size={13} color="#717684" style={{ marginRight: 10 }} />
+                    <TextInput
+                        style={styles.searchInput}
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder={t('files.search_ph')}
+                        placeholderTextColor="#555966"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                    />
+                    {searchQuery.length > 0 && (
+                        <TouchableOpacity onPress={() => setSearchQuery('')} activeOpacity={0.7}>
+                            <FontAwesome5 name="times-circle" size={14} color="#717684" />
+                        </TouchableOpacity>
+                    )}
+                </View>
+            )}
+
+            {/* 500 Öğe Limiti Uyarısı */}
+            {truncatedTotal !== null && (
+                <View style={styles.truncatedBanner}>
+                    <FontAwesome5 name="info-circle" size={13} color="#F59E0B" style={{ marginRight: 8 }} />
+                    <Text style={styles.truncatedText}>
+                        {t('files.truncated_notice', { total: truncatedTotal })}
+                    </Text>
+                </View>
+            )}
+
             {/* Dosya / Klasör Listesi */}
             <View style={styles.content}>
                 {loading ? (
                     <ActivityIndicator size="large" color="#FFFFFF" style={{ marginTop: 50 }} />
                 ) : (
                     <FlatList
-                        data={items}
+                        data={searchQuery.trim()
+                            ? items.filter(i => i.name.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()))
+                            : items}
                         keyExtractor={(item, index) => item.name + index}
                         renderItem={renderItem}
                         contentContainerStyle={[
@@ -643,6 +728,55 @@ const FileExplorerScreen = ({ navigation }) => {
                     </TouchableOpacity>
                 </View>
             )}
+            {/* Yeniden Adlandırma Modalı */}
+            <Modal
+                animationType="fade"
+                transparent={true}
+                visible={Boolean(renameItemTarget)}
+                onRequestClose={() => setRenameItemTarget(null)}
+            >
+                <View style={styles.renameOverlay}>
+                    <TouchableOpacity
+                        style={StyleSheet.absoluteFill}
+                        activeOpacity={1}
+                        onPress={() => setRenameItemTarget(null)}
+                    />
+                    <View style={styles.renameCard}>
+                        <Text style={styles.renameTitle}>{t('files.rename_title')}</Text>
+                        <TextInput
+                            style={styles.renameInput}
+                            value={renameValue}
+                            onChangeText={setRenameValue}
+                            placeholder={t('files.rename_ph')}
+                            placeholderTextColor="#555966"
+                            autoFocus
+                            selectTextOnFocus
+                            onSubmitEditing={handleRenameSubmit}
+                        />
+                        <View style={styles.renameActions}>
+                            <TouchableOpacity
+                                style={styles.renameCancelBtn}
+                                onPress={() => setRenameItemTarget(null)}
+                                activeOpacity={0.7}
+                            >
+                                <Text style={styles.renameCancelText}>{t('files.cancel')}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.renameSaveBtn}
+                                onPress={handleRenameSubmit}
+                                disabled={renaming || !renameValue.trim()}
+                                activeOpacity={0.8}
+                            >
+                                {renaming ? (
+                                    <ActivityIndicator size="small" color="#080808" />
+                                ) : (
+                                    <Text style={styles.renameSaveText}>{t('files.rename_save')}</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 };
@@ -895,6 +1029,96 @@ const styles = StyleSheet.create({
         color: '#080808',
         fontSize: 14,
         fontFamily: 'PlusJakartaSans_700Bold',
+    },
+    searchBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#1E1F24',
+        borderRadius: 14,
+        marginHorizontal: 18,
+        marginBottom: 10,
+        paddingHorizontal: 14,
+        height: 42,
+    },
+    searchInput: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_500Medium',
+        fontSize: 13.5,
+        paddingVertical: 0,
+    },
+    truncatedBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        borderRadius: 12,
+        marginHorizontal: 18,
+        marginBottom: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+    },
+    truncatedText: {
+        flex: 1,
+        color: '#FBBF24',
+        fontFamily: 'PlusJakartaSans_500Medium',
+        fontSize: 12,
+    },
+    renameOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.75)',
+        justifyContent: 'center',
+        paddingHorizontal: 24,
+    },
+    renameCard: {
+        backgroundColor: '#1E1F24',
+        borderRadius: 24,
+        padding: 18,
+    },
+    renameTitle: {
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 16,
+        marginBottom: 12,
+    },
+    renameInput: {
+        backgroundColor: '#27282F',
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_500Medium',
+        fontSize: 14,
+        marginBottom: 14,
+    },
+    renameActions: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    renameCancelBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        backgroundColor: '#27282F',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    renameCancelText: {
+        color: '#9CA0AC',
+        fontFamily: 'PlusJakartaSans_600SemiBold',
+        fontSize: 13.5,
+    },
+    renameSaveBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    renameSaveText: {
+        color: '#080808',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 13.5,
     },
 });
 

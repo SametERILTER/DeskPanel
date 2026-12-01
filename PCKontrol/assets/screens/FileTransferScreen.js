@@ -113,29 +113,47 @@ const FileTransferScreen = ({ navigation }) => {
         }).start();
 
         let successCount = 0;
+        let completedBytes = 0;
+        const totalAllBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+
         try {
             for (let i = 0; i < files.length; i++) {
                 const currentFile = files[i];
                 setStatusText(t('file_transfer.sending', { current: i + 1, total: files.length }));
-                
-                Animated.timing(progress, { 
-                    toValue: (i + 1) / files.length, 
-                    duration: 300, 
-                    useNativeDriver: false 
-                }).start();
 
                 const uriParts = currentFile.uri.split('/');
                 const fileName = currentFile.name || uriParts[uriParts.length - 1];
 
-                const uploadResult = await FileSystem.uploadAsync(`${baseUrl}/upload`, currentFile.uri, {
-                    fieldName: 'file',
-                    httpMethod: 'POST',
-                    uploadType: FileSystem.FileSystemUploadType?.MULTIPART ?? 1,
-                    headers: getAuthHeaders(token),
-                });
+                const uploadTask = FileSystem.createUploadTask(
+                    `${baseUrl}/upload`,
+                    currentFile.uri,
+                    {
+                        fieldName: 'file',
+                        httpMethod: 'POST',
+                        uploadType: FileSystem.FileSystemUploadType?.MULTIPART ?? 1,
+                        headers: getAuthHeaders(token),
+                    },
+                    ({ totalBytesSent, totalBytesExpectedToSend }) => {
+                        let ratio = 0;
+                        if (totalAllBytes > 0) {
+                            ratio = Math.min(1, (completedBytes + totalBytesSent) / totalAllBytes);
+                        } else if (totalBytesExpectedToSend > 0) {
+                            ratio = Math.min(1, (i + totalBytesSent / totalBytesExpectedToSend) / files.length);
+                        }
+                        progress.setValue(ratio);
+                    }
+                );
 
-                if (uploadResult.status >= 200 && uploadResult.status < 300) {
+                const uploadResult = await uploadTask.uploadAsync();
+
+                if (uploadResult && uploadResult.status >= 200 && uploadResult.status < 300) {
                     successCount++;
+                    completedBytes += currentFile.size || 0;
+                    if (totalAllBytes > 0) {
+                        progress.setValue(Math.min(1, completedBytes / totalAllBytes));
+                    } else {
+                        progress.setValue((i + 1) / files.length);
+                    }
                 } else {
                     throw new Error(t('file_transfer.upload_err', { name: fileName }));
                 }

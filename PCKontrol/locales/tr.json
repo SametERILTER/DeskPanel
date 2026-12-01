@@ -248,7 +248,13 @@
     "download_err": "Dosya indirilemedi.",
     "download_selected": "İndir ({{count}})",
     "select_mode": "Seç",
-    "cancel_select": "Vazgeç"
+    "cancel_select": "Vazgeç",
+    "search_ph": "Klasörde ara...",
+    "truncated_notice": "Performans için ilk 500 öğe gösteriliyor (toplam {{total}}).",
+    "rename_title": "Yeniden Adlandır",
+    "rename_ph": "Yeni ad...",
+    "rename_save": "Kaydet",
+    "rename_err": "Yeniden adlandırılamadı."
   },
   "file_transfer": {
     "ready": "Gönderilmeye Hazır",

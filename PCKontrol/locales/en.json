@@ -248,7 +248,13 @@
     "download_err": "Failed to download file.",
     "download_selected": "Download ({{count}})",
     "select_mode": "Select",
-    "cancel_select": "Cancel"
+    "cancel_select": "Cancel",
+    "search_ph": "Search in folder...",
+    "truncated_notice": "Showing first 500 items for performance ({{total}} total).",
+    "rename_title": "Rename",
+    "rename_ph": "New name...",
+    "rename_save": "Save",
+    "rename_err": "Failed to rename."
   },
   "file_transfer": {
     "ready": "Ready to Send",

@@ -852,7 +852,7 @@ func enableCORS(next http.Handler) http.Handler {
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Auth-Token, X-Auth-Timestamp, X-Auth-Nonce, X-Auth-Signature, X-Encrypted, X-Encrypt-Body")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Encrypted")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Encrypted, X-List-Truncated, X-Total-Count")
 		}
 
 		if r.Method == "OPTIONS" {
@@ -1832,9 +1832,20 @@ func main() {
 
 		log.Printf("Receiving file: %s (%d bytes)\n", handler.Filename, handler.Size)
 
-		// User Desktop path
+		// User Desktop path with collision-safe naming
 		homeDir, _ := os.UserHomeDir()
-		desktopPath := homeDir + "\\Desktop\\" + filepath.Base(handler.Filename)
+		baseName := filepath.Base(handler.Filename)
+		ext := filepath.Ext(baseName)
+		stem := strings.TrimSuffix(baseName, ext)
+		desktopDir := filepath.Join(homeDir, "Desktop")
+		desktopPath := filepath.Join(desktopDir, baseName)
+		for idx := 1; ; idx++ {
+			if _, statErr := os.Stat(desktopPath); os.IsNotExist(statErr) {
+				break
+			}
+			desktopPath = filepath.Join(desktopDir, fmt.Sprintf("%s (%d)%s", stem, idx, ext))
+		}
+
 		dst, err := os.Create(desktopPath)
 		if err != nil {
 			log.Println("File creation error:", err)
@@ -1848,7 +1859,7 @@ func main() {
 			return
 		}
 
-		fmt.Fprintf(w, "Saved: %s", filepath.Base(handler.Filename))
+		fmt.Fprintf(w, "Saved: %s", filepath.Base(desktopPath))
 	})
 
 	mux.HandleFunc("/speak", func(w http.ResponseWriter, r *http.Request) {
@@ -1997,8 +2008,31 @@ func main() {
 			count++
 		}
 
+		if len(entries) > 500 {
+			w.Header().Set("X-List-Truncated", "1")
+			w.Header().Set("X-Total-Count", strconv.Itoa(len(entries)))
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(files)
+	})
+
+	mux.HandleFunc("/rename-file", func(w http.ResponseWriter, r *http.Request) {
+		targetPath := r.URL.Query().Get("path")
+		newName := strings.TrimSpace(r.URL.Query().Get("newName"))
+		if targetPath == "" || newName == "" {
+			http.Error(w, "Path and newName are required", http.StatusBadRequest)
+			return
+		}
+		if filepath.Base(newName) != newName || newName == "." || newName == ".." || strings.ContainsAny(newName, `/\:*?"<>|`) {
+			http.Error(w, "Invalid file name", http.StatusBadRequest)
+			return
+		}
+		newPath := filepath.Join(filepath.Dir(targetPath), newName)
+		if err := os.Rename(targetPath, newPath); err != nil {
+			http.Error(w, "Cannot rename: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, "Renamed")
 	})
 
 	mux.HandleFunc("/delete-file", func(w http.ResponseWriter, r *http.Request) {
