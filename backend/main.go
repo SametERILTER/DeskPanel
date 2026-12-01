@@ -1027,8 +1027,75 @@ func cpuWorker() {
 	}
 }
 
+func initFallbackGpuName() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command",
+		"$g = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Virtual' } | Select-Object -First 1 -ExpandProperty Name; if (-not $g) { $g = Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name }; $g",
+	).Output()
+	if err == nil {
+		name := strings.TrimSpace(string(out))
+		if name != "" {
+			return name
+		}
+	}
+	return "GPU"
+}
+
+func getGenericGpuUsage() (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "typeperf", "-sc", "1", `\GPU Engine(*engtype_3D)\Utilization Percentage`).Output()
+	if err != nil {
+		return "0", false
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "\"(") || strings.Contains(line, "PDH-CSV") || strings.Contains(line, "The command completed") {
+			continue
+		}
+		cols := strings.Split(line, ",")
+		if len(cols) < 2 {
+			continue
+		}
+		var sum float64
+		for _, col := range cols[1:] {
+			valStr := strings.Trim(strings.TrimSpace(col), "\"")
+			if v, pErr := strconv.ParseFloat(valStr, 64); pErr == nil && v > 0 {
+				sum += v
+			}
+		}
+		if sum > 100 {
+			sum = 100
+		}
+		return fmt.Sprintf("%.0f", sum), true
+	}
+	return "0", false
+}
+
+func getGenericGpuTemp() (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command",
+		"foreach ($ns in @('root\\LibreHardwareMonitor','root\\OpenHardwareMonitor')) { $s = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'GPU' } | Select-Object -First 1 -ExpandProperty Value; if ($s) { [math]::Round($s); break } }",
+	).Output()
+	if err == nil {
+		val := strings.TrimSpace(string(out))
+		if val != "" {
+			if _, pErr := strconv.Atoi(val); pErr == nil {
+				return val, true
+			}
+		}
+	}
+	return "", false
+}
+
 func gpuWorker() {
 	hasNvidia := true
+	fallbackNameLoaded := false
+	hasSensorTemp := true
+
 	for {
 		if hasNvidia {
 			out, err := exec.Command("nvidia-smi", "--query-gpu=name,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits").Output()
@@ -1041,10 +1108,37 @@ func gpuWorker() {
 					cachedGpuUse = strings.TrimSpace(parts[2])
 					statsMutex.Unlock()
 				}
+				time.Sleep(3 * time.Second)
+				continue
+			}
+			hasNvidia = false
+		}
+
+		// Generic fallback for AMD / Intel GPUs via Windows WMI & GPU Engine counters
+		if !fallbackNameLoaded {
+			name := initFallbackGpuName()
+			statsMutex.Lock()
+			cachedGpuName = name
+			statsMutex.Unlock()
+			fallbackNameLoaded = true
+		}
+
+		if useStr, ok := getGenericGpuUsage(); ok {
+			statsMutex.Lock()
+			cachedGpuUse = useStr
+			statsMutex.Unlock()
+		}
+
+		if hasSensorTemp {
+			if tempStr, ok := getGenericGpuTemp(); ok {
+				statsMutex.Lock()
+				cachedGpuTemp = tempStr
+				statsMutex.Unlock()
 			} else {
-				hasNvidia = false
+				hasSensorTemp = false
 			}
 		}
+
 		time.Sleep(3 * time.Second)
 	}
 }
