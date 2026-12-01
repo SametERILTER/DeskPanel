@@ -66,10 +66,13 @@ var (
 	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
 	procGetSystemTimes       = kernel32.NewProc("GetSystemTimes")
 
-	ole32               = syscall.NewLazyDLL("ole32.dll")
-	procCoInitializeEx  = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize  = ole32.NewProc("CoUninitialize")
+	ole32                = syscall.NewLazyDLL("ole32.dll")
+	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize   = ole32.NewProc("CoUninitialize")
 	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
+
+	powrprof            = syscall.NewLazyDLL("powrprof.dll")
+	procSetSuspendState = powrprof.NewProc("SetSuspendState")
 )
 
 type MEMORYSTATUSEX struct {
@@ -1853,6 +1856,33 @@ func main() {
 		fmt.Println("Shutting down computer in 3 seconds!")
 		exec.Command("cmd", "/c", "shutdown /s /f /t 3").Start()
 		fmt.Fprint(w, "Shutting down")
+	})
+
+	mux.HandleFunc("/restart", func(w http.ResponseWriter, r *http.Request) {
+		log.Println("Restarting computer in 3 seconds!")
+		exec.Command("cmd", "/c", "shutdown /r /f /t 3").Start()
+		fmt.Fprint(w, "Restarting")
+	})
+
+	mux.HandleFunc("/sleep", func(w http.ResponseWriter, r *http.Request) {
+		log.Println("Putting computer to sleep")
+		fmt.Fprint(w, "Sleeping")
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			procSetSuspendState.Call(0, 0, 0)
+		}()
+	})
+
+	mux.HandleFunc("/hibernate", func(w http.ResponseWriter, r *http.Request) {
+		log.Println("Hibernating computer")
+		exec.Command("cmd", "/c", "shutdown /h").Start()
+		fmt.Fprint(w, "Hibernating")
+	})
+
+	mux.HandleFunc("/logoff", func(w http.ResponseWriter, r *http.Request) {
+		log.Println("Logging off user session")
+		exec.Command("cmd", "/c", "shutdown /l").Start()
+		fmt.Fprint(w, "Logging off")
 	})
 
 	mux.HandleFunc("/shutdown-timer", func(w http.ResponseWriter, r *http.Request) {

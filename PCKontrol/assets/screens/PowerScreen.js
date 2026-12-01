@@ -43,6 +43,31 @@ const PowerScreen = ({ navigation }) => {
 
     const estimatedTime = getEstimatedTime(minutes);
 
+    const handlePowerAction = (endpoint, label) => {
+        Alert.alert(
+            t('power.confirm_title', { action: label }),
+            t('power.confirm_desc', { action: label }),
+            [
+                { text: t('power.cancel'), style: 'cancel' },
+                {
+                    text: t('power.yes_confirm'),
+                    onPress: async () => {
+                        try {
+                            const res = await authFetch(`http://${ipAddress}:${port}${endpoint}`, { method: 'GET' }, token);
+                            if (res.ok) {
+                                Alert.alert(t('power.success'), t('power.action_sent', { action: label }));
+                            } else {
+                                Alert.alert(t('deck.error'), t('power.action_err', { action: label }));
+                            }
+                        } catch (e) {
+                            Alert.alert(t('deck.error'), t('power.action_err', { action: label }));
+                        }
+                    }
+                }
+            ]
+        );
+    };
+
     const handleInstantShutdown = () => {
         Alert.alert(
             t('power.warn_title'),
@@ -141,6 +166,30 @@ const PowerScreen = ({ navigation }) => {
                         <Text style={styles.btnSub}>{t('power.instant_sub')}</Text>
                     </View>
                 </TouchableOpacity>
+
+                {/* DİĞER GÜÇ SEÇENEKLERİ */}
+                <Text style={styles.sectionTitle}>{t('power.other_actions')}</Text>
+                <View style={styles.actionsGrid}>
+                    {[
+                        { endpoint: '/restart', icon: 'redo', color: '#60A5FA', title: t('power.restart_btn'), sub: t('power.restart_sub') },
+                        { endpoint: '/sleep', icon: 'moon', color: '#A78BFA', title: t('power.sleep_btn'), sub: t('power.sleep_sub') },
+                        { endpoint: '/hibernate', icon: 'snowflake', color: '#38BDF8', title: t('power.hibernate_btn'), sub: t('power.hibernate_sub') },
+                        { endpoint: '/logoff', icon: 'sign-out-alt', color: '#F59E0B', title: t('power.logoff_btn'), sub: t('power.logoff_sub') },
+                    ].map((act) => (
+                        <TouchableOpacity
+                            key={act.endpoint}
+                            style={styles.actionGridCard}
+                            onPress={() => handlePowerAction(act.endpoint, act.title)}
+                            activeOpacity={0.7}
+                        >
+                            <View style={styles.actionGridIconBox}>
+                                <FontAwesome5 name={act.icon} size={16} color={act.color} />
+                            </View>
+                            <Text style={styles.actionGridTitle} numberOfLines={1}>{act.title}</Text>
+                            <Text style={styles.actionGridSub} numberOfLines={2}>{act.sub}</Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
 
                 {/* SÜRELİ KAPATMA */}
                 <Text style={styles.sectionTitle}>{t('power.timer_title')}</Text>
@@ -335,6 +384,40 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 14,
+    },
+    actionsGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'space-between',
+        rowGap: 10,
+        marginBottom: 20,
+    },
+    actionGridCard: {
+        width: '48.5%',
+        backgroundColor: '#1E1F24',
+        borderRadius: 24,
+        padding: 14,
+    },
+    actionGridIconBox: {
+        width: 38,
+        height: 38,
+        borderRadius: 10,
+        backgroundColor: '#27282F',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 10,
+    },
+    actionGridTitle: {
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 14,
+        color: '#FFFFFF',
+        marginBottom: 2,
+    },
+    actionGridSub: {
+        fontFamily: 'PlusJakartaSans_400Regular',
+        fontSize: 11.5,
+        color: '#9CA0AC',
+        lineHeight: 15,
     },
     primaryBtn: {
         flexDirection: 'row',
