@@ -65,6 +65,7 @@ var (
 
 	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
 	procGetSystemTimes       = kernel32.NewProc("GetSystemTimes")
+	procGetSystemPowerStatus = kernel32.NewProc("GetSystemPowerStatus")
 
 	ole32                = syscall.NewLazyDLL("ole32.dll")
 	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
@@ -1143,6 +1144,29 @@ func gpuWorker() {
 	}
 }
 
+type SYSTEM_POWER_STATUS struct {
+	ACLineStatus        byte
+	BatteryFlag         byte
+	BatteryLifePercent  byte
+	SystemStatusFlag    byte
+	BatteryLifeTime     uint32
+	BatteryFullLifeTime uint32
+}
+
+func getBatteryStats() (hasBattery string, percent string, charging string) {
+	var sps SYSTEM_POWER_STATUS
+	r1, _, _ := procGetSystemPowerStatus.Call(uintptr(unsafe.Pointer(&sps)))
+	if r1 == 0 || (sps.BatteryFlag&128) != 0 || sps.BatteryLifePercent > 100 {
+		return "false", "0", "false"
+	}
+	isCharging := sps.ACLineStatus == 1 || (sps.BatteryFlag&8) != 0
+	chargingStr := "false"
+	if isCharging {
+		chargingStr = "true"
+	}
+	return "true", strconv.Itoa(int(sps.BatteryLifePercent)), chargingStr
+}
+
 func getMemoryStats() (ramPercent string, ramTot string, ramUse string) {
 	var mem MEMORYSTATUSEX
 	mem.Length = uint32(unsafe.Sizeof(mem))
@@ -1649,6 +1673,7 @@ func main() {
 	mux.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
 		activeApp, activeTitle := getForegroundWindowInfo()
 		ramPct, ramTot, ramUse := getMemoryStats()
+		hasBattery, batteryPct, batteryCharging := getBatteryStats()
 		media := getMediaInfo()
 		mediaPlaying := "false"
 		if isAudioPlaying() {
@@ -1664,18 +1689,21 @@ func main() {
 		statsMutex.RUnlock()
 
 		stats := map[string]string{
-			"cpu":          cpu,
-			"ram":          ramPct,
-			"media":        media,
-			"mediaPlaying": mediaPlaying,
-			"gpuTemp":      gpuTemp,
-			"gpuUse":       gpuUse,
-			"cpuName":      cpuName,
-			"ramTot":       ramTot,
-			"ramUse":       ramUse,
-			"gpuName":      gpuName,
-			"activeApp":    activeApp,
-			"activeTitle":  activeTitle,
+			"cpu":             cpu,
+			"ram":             ramPct,
+			"hasBattery":      hasBattery,
+			"battery":         batteryPct,
+			"batteryCharging": batteryCharging,
+			"media":           media,
+			"mediaPlaying":    mediaPlaying,
+			"gpuTemp":         gpuTemp,
+			"gpuUse":          gpuUse,
+			"cpuName":         cpuName,
+			"ramTot":          ramTot,
+			"ramUse":          ramUse,
+			"gpuName":         gpuName,
+			"activeApp":       activeApp,
+			"activeTitle":     activeTitle,
 		}
 
 		w.Header().Set("Content-Type", "application/json")

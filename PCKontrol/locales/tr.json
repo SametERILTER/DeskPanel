@@ -295,6 +295,9 @@
     "used": "Kullanılıyor",
     "gpu_usage": "GPU Kullanımı",
     "gpu_temp": "GPU Sıcaklık",
+    "battery": "Pil",
+    "battery_charging": "Şarj Oluyor",
+    "battery_discharging": "Pil Kullanımda",
     "history": "Geçmişi",
     "temp": "Sıcaklık",
     "temp_of": "Sıcaklığı"

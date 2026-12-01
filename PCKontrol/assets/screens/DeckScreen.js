@@ -290,6 +290,9 @@ const DeckScreen = ({ navigation }) => {
     const [isConnected, setIsConnected] = useState(false);
     const [cpu, setCpu] = useState('--');
     const [ram, setRam] = useState('--');
+    const [hasBattery, setHasBattery] = useState(false);
+    const [battery, setBattery] = useState('--');
+    const [batteryCharging, setBatteryCharging] = useState(false);
     const [screenSize, setScreenSize] = useState({ width: 0, height: 0 });
 
     const statsTimerRef = useRef(null);
@@ -465,6 +468,9 @@ const DeckScreen = ({ navigation }) => {
                 const data = await res.json();
                 setCpu(data.cpu ?? '--');
                 setRam(data.ram ?? '--');
+                setHasBattery(data.hasBattery === 'true');
+                setBattery(data.battery ?? '--');
+                setBatteryCharging(data.batteryCharging === 'true');
                 setMediaTitle(data.media || '');
                 if (!data.media) {
                     setIsMediaExpanded(false);
@@ -703,7 +709,7 @@ const DeckScreen = ({ navigation }) => {
                 }
             ]}>
 
-                {/* Sol: CPU & RAM */}
+                {/* Sol: CPU, RAM & Pil */}
                 <View style={styles.topBarLeft}>
                     <View style={styles.statChip}>
                         <FontAwesome5 name="microchip" size={10} color="#717684" style={styles.statIcon} />
@@ -715,6 +721,31 @@ const DeckScreen = ({ navigation }) => {
                         <Text style={styles.statLabel}>RAM</Text>
                         <Text style={styles.statValue}>{ram}%</Text>
                     </View>
+                    {hasBattery && (() => {
+                        const lvl = parseInt(battery, 10) || 0;
+                        const batIcon = batteryCharging
+                            ? 'bolt'
+                            : lvl >= 80
+                                ? 'battery-full'
+                                : lvl >= 55
+                                    ? 'battery-three-quarters'
+                                    : lvl >= 30
+                                        ? 'battery-half'
+                                        : lvl >= 15
+                                            ? 'battery-quarter'
+                                            : 'battery-empty';
+                        const batColor = batteryCharging
+                            ? '#FBBF24'
+                            : lvl <= 20
+                                ? '#EF4444'
+                                : '#22C55E';
+                        return (
+                            <View style={[styles.statChip, { marginLeft: 8 }]}>
+                                <FontAwesome5 name={batIcon} size={10} color={batColor} style={styles.statIcon} />
+                                <Text style={styles.statValue}>{battery}%</Text>
+                            </View>
+                        );
+                    })()}
                 </View>
 
                 {/* Orta: IP + Bağlantı */}

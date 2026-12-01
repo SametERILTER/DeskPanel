@@ -295,6 +295,9 @@
     "used": "Used",
     "gpu_usage": "GPU Usage",
     "gpu_temp": "GPU Temp",
+    "battery": "Battery",
+    "battery_charging": "Charging",
+    "battery_discharging": "On Battery",
     "history": "History",
     "temp": "Temp",
     "temp_of": "Temperature"

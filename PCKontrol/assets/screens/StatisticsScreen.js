@@ -33,6 +33,7 @@ const StatisticsScreen = ({ navigation }) => {
     const { t } = useTranslation();
     const [stats, setStats] = useState({ 
         cpu: '0', ram: '0', gpuTemp: '0', gpuUse: '0',
+        hasBattery: 'false', battery: '0', batteryCharging: 'false',
         cpuName: t('statistics.loading'), ramTot: '0', ramUse: '0', gpuName: t('statistics.loading')
     });
     const { baseUrl, token, isConnected } = usePcConnection(navigation);
@@ -44,7 +45,8 @@ const StatisticsScreen = ({ navigation }) => {
         cpu: [0],
         ram: [0],
         gpuTemp: [0],
-        gpuUse: [0]
+        gpuUse: [0],
+        battery: [0],
     });
 
     useEffect(() => {
@@ -94,6 +96,7 @@ const StatisticsScreen = ({ navigation }) => {
                         newHistory.ram = [...prev.ram.slice(-20), parseFloat(data.ram) || 0];
                         newHistory.gpuTemp = [...prev.gpuTemp.slice(-20), parseFloat(data.gpuTemp) || 0];
                         newHistory.gpuUse = [...prev.gpuUse.slice(-20), parseFloat(data.gpuUse) || 0];
+                        newHistory.battery = [...(prev.battery || [0]).slice(-20), parseFloat(data.battery) || 0];
                         return newHistory;
                     });
                 }
@@ -111,16 +114,29 @@ const StatisticsScreen = ({ navigation }) => {
         };
     }, [baseUrl]);
 
+    const getBatteryIcon = () => {
+        if (stats.batteryCharging === 'true') return 'bolt';
+        const lvl = parseInt(stats.battery, 10) || 0;
+        if (lvl >= 80) return 'battery-full';
+        if (lvl >= 55) return 'battery-three-quarters';
+        if (lvl >= 30) return 'battery-half';
+        if (lvl >= 15) return 'battery-quarter';
+        return 'battery-empty';
+    };
+
     const renderListView = () => {
         const metrics = [
             { id: 'cpu', title: 'CPU', icon: 'microchip', color: '#60A5FA', current: stats.cpu, unit: '%' },
             { id: 'ram', title: 'RAM', icon: 'memory', color: '#A78BFA', current: stats.ram, unit: '%' },
             { id: 'gpuUse', title: t('statistics.gpu_usage'), icon: 'video', color: '#34D399', current: stats.gpuUse, unit: '%' },
             { id: 'gpuTemp', title: t('statistics.gpu_temp'), icon: 'thermometer-half', color: '#F87171', current: stats.gpuTemp, unit: '°C' },
+            ...(stats.hasBattery === 'true'
+                ? [{ id: 'battery', title: t('statistics.battery'), icon: getBatteryIcon(), color: '#FBBF24', current: stats.battery, unit: '%' }]
+                : []),
         ];
 
-        const selectedData = metrics.find(m => m.id === selectedMetric);
-        const chartData = history[selectedMetric].length > 0 ? history[selectedMetric] : [0];
+        const selectedData = metrics.find(m => m.id === selectedMetric) || metrics[0];
+        const chartData = (history[selectedData.id] && history[selectedData.id].length > 0) ? history[selectedData.id] : [0];
 
         return (
             <View style={[styles.listLayout, { 
@@ -273,6 +289,16 @@ const StatisticsScreen = ({ navigation }) => {
                             icon="thermometer-half" 
                             color="#F87171" 
                         />
+                        {stats.hasBattery === 'true' && (
+                            <StatCard
+                                title={t('statistics.battery')}
+                                value={stats.battery}
+                                unit="%"
+                                subtitle={stats.batteryCharging === 'true' ? t('statistics.battery_charging') : t('statistics.battery_discharging')}
+                                icon={getBatteryIcon()}
+                                color="#FBBF24"
+                            />
+                        )}
                     </View>
                 </ScrollView>
             )}
