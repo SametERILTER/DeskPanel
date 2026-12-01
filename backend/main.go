@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -656,6 +658,184 @@ func isAllowedOrigin(origin string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1" || (serverLocalIP != "" && host == serverLocalIP)
 }
 
+func derivePayloadKeys() (encKey, macKey [32]byte) {
+	encKey = sha256.Sum256([]byte("enc:" + authToken))
+	macKey = sha256.Sum256([]byte("mac:" + authToken))
+	return
+}
+
+func encryptPayloadBytes(plain []byte) ([]byte, error) {
+	encKey, macKey := derivePayloadKeys()
+	block, err := aes.NewCipher(encKey[:])
+	if err != nil {
+		return nil, err
+	}
+	iv := make([]byte, 16)
+	if _, err := rand.Read(iv); err != nil {
+		return nil, err
+	}
+	ciphertext := make([]byte, len(plain))
+	cipher.NewCTR(block, iv).XORKeyStream(ciphertext, plain)
+
+	ivAndCipher := make([]byte, 16+len(ciphertext))
+	copy(ivAndCipher[:16], iv)
+	copy(ivAndCipher[16:], ciphertext)
+
+	mac := hmac.New(sha256.New, macKey[:])
+	mac.Write(ivAndCipher)
+	tag := mac.Sum(nil)
+
+	return append(ivAndCipher, tag...), nil
+}
+
+func decryptPayloadBytes(envelope []byte) ([]byte, error) {
+	if len(envelope) < 48 {
+		return nil, fmt.Errorf("invalid encrypted payload")
+	}
+	encKey, macKey := derivePayloadKeys()
+	ivAndCipher := envelope[:len(envelope)-32]
+	tag := envelope[len(envelope)-32:]
+
+	mac := hmac.New(sha256.New, macKey[:])
+	mac.Write(ivAndCipher)
+	if !hmac.Equal(tag, mac.Sum(nil)) {
+		return nil, fmt.Errorf("payload authentication failed")
+	}
+
+	block, err := aes.NewCipher(encKey[:])
+	if err != nil {
+		return nil, err
+	}
+	plain := make([]byte, len(ivAndCipher)-16)
+	cipher.NewCTR(block, ivAndCipher[:16]).XORKeyStream(plain, ivAndCipher[16:])
+	return plain, nil
+}
+
+type encryptedResponseWriter struct {
+	header http.Header
+	status int
+	buf    bytes.Buffer
+}
+
+func (w *encryptedResponseWriter) Header() http.Header { return w.header }
+func (w *encryptedResponseWriter) WriteHeader(code int) {
+	w.status = code
+}
+func (w *encryptedResponseWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.buf.Write(p)
+}
+
+func encryptionMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Encrypted") != "1" || r.Header.Get("Upgrade") != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if encQuery := r.URL.Query().Get("enc"); encQuery != "" {
+			envBytes, err := base64.StdEncoding.DecodeString(encQuery)
+			if err != nil {
+				http.Error(w, "Invalid encrypted query", http.StatusBadRequest)
+				return
+			}
+			plainBytes, err := decryptPayloadBytes(envBytes)
+			if err != nil {
+				http.Error(w, "Invalid encrypted query", http.StatusBadRequest)
+				return
+			}
+			var params map[string]string
+			if err := json.Unmarshal(plainBytes, &params); err != nil {
+				http.Error(w, "Invalid query JSON", http.StatusBadRequest)
+				return
+			}
+			q := url.Values{}
+			for k, v := range params {
+				q.Set(k, v)
+			}
+			r.URL.RawQuery = q.Encode()
+		}
+
+		if r.Method == "POST" && strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+			bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+			if err != nil {
+				http.Error(w, "Failed to read body", http.StatusBadRequest)
+				return
+			}
+			var env struct {
+				Enc string `json:"enc"`
+			}
+			if err := json.Unmarshal(bodyBytes, &env); err != nil || env.Enc == "" {
+				http.Error(w, "Invalid encrypted body", http.StatusBadRequest)
+				return
+			}
+			envBytes, err := base64.StdEncoding.DecodeString(env.Enc)
+			if err != nil {
+				http.Error(w, "Invalid encrypted body", http.StatusBadRequest)
+				return
+			}
+			plainBytes, err := decryptPayloadBytes(envBytes)
+			if err != nil {
+				http.Error(w, "Invalid encrypted body", http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(plainBytes))
+			r.ContentLength = int64(len(plainBytes))
+		}
+
+		// For /download: encrypt file body only when X-Encrypt-Body: 1 is requested;
+		// otherwise stream directly via http.ServeFile to avoid buffering huge files in RAM.
+		if r.URL.Path == "/download" && r.Header.Get("X-Encrypt-Body") != "1" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		ew := &encryptedResponseWriter{header: make(http.Header)}
+		next.ServeHTTP(ew, r)
+
+		status := ew.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		for k, vals := range ew.header {
+			if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Content-Type") {
+				continue
+			}
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+
+		if r.URL.Path == "/download" && status == http.StatusOK {
+			encBytes, err := encryptPayloadBytes(ew.buf.Bytes())
+			if err != nil {
+				http.Error(w, "Encryption failed", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("X-Encrypted", "1")
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(encBytes)))
+			w.WriteHeader(status)
+			w.Write(encBytes)
+			return
+		}
+
+		encBytes, err := encryptPayloadBytes(ew.buf.Bytes())
+		if err != nil {
+			http.Error(w, "Encryption failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-Encrypted", "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{
+			"enc": base64.StdEncoding.EncodeToString(encBytes),
+		})
+	})
+}
+
 // CORS Middleware to restrict browser origins while allowing native mobile clients
 func enableCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -668,7 +848,8 @@ func enableCORS(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Auth-Token, X-Auth-Timestamp, X-Auth-Nonce, X-Auth-Signature")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Auth-Token, X-Auth-Timestamp, X-Auth-Nonce, X-Auth-Signature, X-Encrypted, X-Encrypt-Body")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Encrypted")
 		}
 
 		if r.Method == "OPTIONS" {
@@ -1854,7 +2035,7 @@ func main() {
 
 	fmt.Println("Open the PC Control app on your phone and scan the QR code.")
 
-	err = http.ListenAndServe("0.0.0.0:"+port, enableCORS(authMiddleware(mux)))
+	err = http.ListenAndServe("0.0.0.0:"+port, enableCORS(authMiddleware(encryptionMiddleware(mux))))
 	if err != nil {
 		log.Fatal("Failed to start server: ", err)
 	}

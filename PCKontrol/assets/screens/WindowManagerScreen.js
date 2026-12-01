@@ -17,7 +17,7 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const WindowItem = ({ window, scaleX, scaleY, onMove, onClose }) => {
     const pan = useRef(new Animated.ValueXY({ x: window.x * scaleX, y: window.y * scaleY })).current;
@@ -161,7 +161,7 @@ const WindowManagerScreen = ({ navigation }) => {
 
     const fetchScreenInfo = async () => {
         try {
-            const response = await fetch(`${baseUrl}/screen-info`, { headers: getAuthHeaders(tokenRef.current) });
+            const response = await authFetch(`${baseUrl}/screen-info`, {}, tokenRef.current);
             const data = await response.json();
             if (data.width && data.height) {
                 setPcResolution(data);
@@ -173,7 +173,7 @@ const WindowManagerScreen = ({ navigation }) => {
 
     const fetchWindows = async () => {
         try {
-            const response = await fetch(`${baseUrl}/windows`, { headers: getAuthHeaders(tokenRef.current) });
+            const response = await authFetch(`${baseUrl}/windows`, {}, tokenRef.current);
             if (response.ok) {
                 const data = await response.json();
                 setWindows(data);
@@ -186,7 +186,7 @@ const WindowManagerScreen = ({ navigation }) => {
 
     const moveWindow = async (id, x, y) => {
         try {
-            await fetch(`${baseUrl}/move-window?id=${id}&x=${x}&y=${y}`, { headers: getAuthHeaders(tokenRef.current) });
+            await authFetch(`${baseUrl}/move-window?id=${id}&x=${x}&y=${y}`, {}, tokenRef.current);
         } catch (e) {
             console.log('Move window error');
         }
@@ -194,7 +194,7 @@ const WindowManagerScreen = ({ navigation }) => {
 
     const closeWindow = async (id) => {
         try {
-            await fetch(`${baseUrl}/close-window-by-handle?id=${id}`, { headers: getAuthHeaders(tokenRef.current) });
+            await authFetch(`${baseUrl}/close-window-by-handle?id=${id}`, {}, tokenRef.current);
             setWindows(prev => prev.filter(w => w.id !== id));
         } catch (e) {
             console.log('Close window error');

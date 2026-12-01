@@ -5,7 +5,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const ClipboardScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -21,11 +21,11 @@ const ClipboardScreen = ({ navigation }) => {
         }
 
         try {
-            const res = await fetch(`${baseUrl}/set-clipboard`, {
+            const res = await authFetch(`${baseUrl}/set-clipboard`, {
                 method: 'POST',
-                headers: getAuthHeaders(token, { 'Content-Type': 'application/json' }),
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text })
-            });
+            }, token);
 
             if (res.ok) {
                 Alert.alert(t('clipboard.success'), t('clipboard.copied'));

@@ -14,7 +14,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const KeyboardScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -36,7 +36,7 @@ const KeyboardScreen = ({ navigation }) => {
         if (!baseUrl || !char) return;
         try {
             const encodedChar = encodeURIComponent(char);
-            await fetch(`${baseUrl}/type-text?text=${encodedChar}`, { headers: getAuthHeaders(token) });
+            await authFetch(`${baseUrl}/type-text?text=${encodedChar}`, {}, token);
         } catch (e) {
             console.log('Type error');
         }
@@ -45,7 +45,7 @@ const KeyboardScreen = ({ navigation }) => {
     const sendBackspace = async () => {
         if (!baseUrl) return;
         try {
-            await fetch(`${baseUrl}/backspace`, { headers: getAuthHeaders(token) });
+            await authFetch(`${baseUrl}/backspace`, {}, token);
         } catch (e) {
             console.log('Backspace error');
         }
@@ -54,7 +54,7 @@ const KeyboardScreen = ({ navigation }) => {
     const sendEnter = async () => {
         if (!baseUrl) return;
         try {
-            await fetch(`${baseUrl}/enter`, { headers: getAuthHeaders(token) });
+            await authFetch(`${baseUrl}/enter`, {}, token);
         } catch (e) {
             console.log('Enter error');
         }
@@ -89,7 +89,7 @@ const KeyboardScreen = ({ navigation }) => {
         if (!text || !baseUrl) return;
         try {
             const encodedText = encodeURIComponent(text);
-            await fetch(`${baseUrl}/type-text?text=${encodedText}`, { headers: getAuthHeaders(token) });
+            await authFetch(`${baseUrl}/type-text?text=${encodedText}`, {}, token);
             setText('');
             lastSentText.current = '';
         } catch (e) {

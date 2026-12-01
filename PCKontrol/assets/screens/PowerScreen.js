@@ -5,7 +5,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const PRESETS = [15, 30, 45, 60, 90, 120];
 
@@ -54,7 +54,7 @@ const PowerScreen = ({ navigation }) => {
                     style: 'destructive',
                     onPress: async () => {
                         try {
-                            await fetch(`http://${ipAddress}:${port}/shutdown`, { method: 'GET', headers: getAuthHeaders(token) });
+                            await authFetch(`http://${ipAddress}:${port}/shutdown`, { method: 'GET' }, token);
                             Alert.alert(t('power.success'), t('power.shut_sent'));
                         } catch (e) {
                             Alert.alert(t('deck.error'), t('power.shut_err'));
@@ -73,7 +73,7 @@ const PowerScreen = ({ navigation }) => {
 
         try {
             const url = `http://${ipAddress}:${port}/shutdown-timer?minutes=${minutes}`;
-            const response = await fetch(url, { method: 'GET', headers: getAuthHeaders(token) });
+            const response = await authFetch(url, { method: 'GET' }, token);
             if (response.ok) {
                 Alert.alert(t('power.success'), t('power.timer_set', { minutes }));
             } else {
@@ -86,7 +86,7 @@ const PowerScreen = ({ navigation }) => {
 
     const handleAbortShutdown = async () => {
         try {
-            const response = await fetch(`http://${ipAddress}:${port}/shutdown-abort`, { method: 'GET', headers: getAuthHeaders(token) });
+            const response = await authFetch(`http://${ipAddress}:${port}/shutdown-abort`, { method: 'GET' }, token);
             if (response.ok) {
                 Alert.alert(t('power.aborted'), t('power.abort_success'));
             } else {

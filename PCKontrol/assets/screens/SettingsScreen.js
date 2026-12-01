@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ALL_DECK_BUTTONS, DEFAULT_DECK_IDS, getDeckBtnTitle } from '../../constants';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const PRESET_KEYS = [
     { label: 'CTRL', value: '^' },
@@ -92,10 +92,9 @@ const SettingsScreen = () => {
         setIsLoadingApps(true);
         try {
             const url = `http://${ipAddress}:${port}/installed-apps`;
-            const response = await fetch(url, {
+            const response = await authFetch(url, {
                 method: 'GET',
-                headers: getAuthHeaders(authToken.trim()),
-            });
+            }, authToken.trim());
             if (!response.ok) throw new Error('Network error');
             const data = await response.json();
             setInstalledApps(data || []);

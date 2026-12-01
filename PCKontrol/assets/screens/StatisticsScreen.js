@@ -8,7 +8,7 @@ import { LineChart } from 'react-native-chart-kit';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const StatCard = ({ title, value, subtitle, icon, color, unit }) => {
     return (
@@ -80,10 +80,9 @@ const StatisticsScreen = ({ navigation }) => {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 2500);
             try {
-                const response = await fetch(`${baseUrl}/stats`, {
+                const response = await authFetch(`${baseUrl}/stats`, {
                     signal: controller.signal,
-                    headers: getAuthHeaders(token),
-                });
+                }, token);
                 clearTimeout(timeoutId);
                 if (response.ok && isMounted) {
                     const data = await response.json();

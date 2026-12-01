@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { hmacSha256Hex } from './crypto';
+import {
+    hmacSha256Hex,
+    encryptStringToBase64,
+    decryptBase64ToString,
+} from './crypto';
 
 function generateNonce() {
     return `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
@@ -41,13 +45,63 @@ export function getWsAuthQuery(token) {
     return `?ts=${encodeURIComponent(ts)}&nonce=${encodeURIComponent(nonce)}&sig=${encodeURIComponent(sig)}`;
 }
 
+export function encryptUrlQuery(url, token) {
+    if (!token) return url;
+    const qIdx = url.indexOf('?');
+    if (qIdx === -1) return url;
+
+    const base = url.slice(0, qIdx);
+    const rawQuery = url.slice(qIdx + 1);
+    if (!rawQuery) return base;
+
+    const params = {};
+    for (const pair of rawQuery.split('&')) {
+        if (!pair) continue;
+        const eqIdx = pair.indexOf('=');
+        const k = eqIdx === -1 ? decodeURIComponent(pair) : decodeURIComponent(pair.slice(0, eqIdx));
+        const v = eqIdx === -1 ? '' : decodeURIComponent(pair.slice(eqIdx + 1));
+        params[k] = v;
+    }
+    const enc = encryptStringToBase64(token, JSON.stringify(params));
+    return `${base}?enc=${encodeURIComponent(enc)}`;
+}
+
 export async function authFetch(url, options = {}, tokenOverride = null) {
     const token = tokenOverride !== null
         ? tokenOverride
         : ((await AsyncStorage.getItem('@pc_token'))?.trim() || '');
 
-    const headers = getAuthHeaders(token, options.headers || {});
-    return fetch(url, { ...options, headers });
+    if (!token) {
+        return fetch(url, options);
+    }
+
+    const finalUrl = encryptUrlQuery(url, token);
+    const extra = { ...(options.headers || {}), 'X-Encrypted': '1' };
+    let body = options.body;
+
+    if (typeof body === 'string' && body.length > 0) {
+        body = JSON.stringify({ enc: encryptStringToBase64(token, body) });
+        if (!extra['Content-Type'] && !extra['content-type']) {
+            extra['Content-Type'] = 'application/json';
+        }
+    }
+
+    const headers = getAuthHeaders(token, extra);
+    const res = await fetch(finalUrl, { ...options, headers, body });
+
+    if (res.headers?.get?.('X-Encrypted') === '1') {
+        const envelope = await res.json();
+        const decryptedText = decryptBase64ToString(token, envelope.enc);
+        return {
+            ok: res.ok,
+            status: res.status,
+            headers: res.headers,
+            text: async () => decryptedText,
+            json: async () => JSON.parse(decryptedText),
+        };
+    }
+
+    return res;
 }
 
 export function parseQrConnectionData(raw) {

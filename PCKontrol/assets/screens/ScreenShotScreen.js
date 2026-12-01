@@ -19,7 +19,7 @@ import * as NavigationBar from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const ScreenShotScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -93,7 +93,7 @@ const ScreenShotScreen = ({ navigation }) => {
         if (!url || loading) return;
         setLoading(true);
         try {
-            const response = await fetch(`${url}/screenshot`, { headers: getAuthHeaders(tokenRef.current) });
+            const response = await authFetch(`${url}/screenshot`, {}, tokenRef.current);
             const data = await response.json();
             if (data && data.image) {
                 setImage(`data:image/png;base64,${data.image}`);

@@ -15,7 +15,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const SendCommandScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -40,9 +40,7 @@ const SendCommandScreen = ({ navigation }) => {
 
         try {
             const encodedCmd = encodeURIComponent(cmdToSend);
-            const response = await fetch(`${baseUrl}/run-command?cmd=${encodedCmd}`, {
-                headers: getAuthHeaders(token),
-            });
+            const response = await authFetch(`${baseUrl}/run-command?cmd=${encodedCmd}`, {}, token);
             const result = await response.text();
 
             if (response.ok) {

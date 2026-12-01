@@ -17,7 +17,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch, getAuthHeaders, encryptUrlQuery } from '../../utils/api';
+import { decryptBytes, base64ToBytes, bytesToBase64 } from '../../utils/crypto';
 
 const DOWNLOAD_DIR_KEY = '@download_dir_uri';
 
@@ -67,7 +68,7 @@ const FileExplorerScreen = ({ navigation }) => {
         setSelectMode(false);
         setSelectedPaths([]);
         try {
-            const res = await fetch(`${url}/drives`, { headers: getAuthHeaders(token) });
+            const res = await authFetch(`${url}/drives`, {}, token);
             if (res.ok) {
                 const data = await res.json();
                 const mappedDrives = data.map(d => ({
@@ -96,7 +97,7 @@ const FileExplorerScreen = ({ navigation }) => {
         setSelectMode(false);
         setSelectedPaths([]);
         try {
-            const res = await fetch(`${url}/list-dir?path=${encodeURIComponent(path)}`, { headers: getAuthHeaders(token) });
+            const res = await authFetch(`${url}/list-dir?path=${encodeURIComponent(path)}`, {}, token);
             if (res.ok) {
                 const data = await res.json();
                 const sortedData = (data || []).sort((a, b) => {
@@ -145,7 +146,7 @@ const FileExplorerScreen = ({ navigation }) => {
 
     const openFile = async (path) => {
         try {
-            const res = await fetch(`${baseUrl}/open-path?path=${encodeURIComponent(path)}`, { headers: getAuthHeaders(token) });
+            const res = await authFetch(`${baseUrl}/open-path?path=${encodeURIComponent(path)}`, {}, token);
             if (!res.ok) throw new Error('Açılamadı');
         } catch (e) {
             Alert.alert(t('deck.error'), t('files.open_file_err'));
@@ -191,7 +192,7 @@ const FileExplorerScreen = ({ navigation }) => {
                     style: 'destructive',
                     onPress: async () => {
                         try {
-                            const res = await fetch(`${baseUrl}/delete-file?path=${encodeURIComponent(fullPath)}`, { headers: getAuthHeaders(token) });
+                            const res = await authFetch(`${baseUrl}/delete-file?path=${encodeURIComponent(fullPath)}`, {}, token);
                             if (res.ok) {
                                 fetchDir(currentPath);
                             } else {
@@ -274,13 +275,19 @@ const FileExplorerScreen = ({ navigation }) => {
 
             const safeName = nextFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
             const cacheUri = `${FileSystem.cacheDirectory}dl_${Date.now()}_${safeName}`;
-            const downloadUrl = `${baseUrl}/download?path=${encodeURIComponent(nextFile.path)}`;
+            const rawDownloadUrl = `${baseUrl}/download?path=${encodeURIComponent(nextFile.path)}`;
+            const downloadUrl = token ? encryptUrlQuery(rawDownloadUrl, token) : rawDownloadUrl;
+            const encryptBody = Boolean(token) && (nextFile.size || 0) <= 15 * 1024 * 1024;
+            const dlHeaders = getAuthHeaders(token, token ? {
+                'X-Encrypted': '1',
+                ...(encryptBody ? { 'X-Encrypt-Body': '1' } : {}),
+            } : {});
 
             try {
                 const resumable = FileSystem.createDownloadResumable(
                     downloadUrl,
                     cacheUri,
-                    { headers: getAuthHeaders(token) },
+                    { headers: dlHeaders },
                     ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
                         const expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (nextFile.size || 0);
                         const ratio = expected > 0 ? Math.min(1, totalBytesWritten / expected) : 0;
@@ -305,6 +312,16 @@ const FileExplorerScreen = ({ navigation }) => {
 
                 if (!result || result.status < 200 || result.status >= 300) {
                     throw new Error(`HTTP ${result?.status || 0}`);
+                }
+
+                if (encryptBody) {
+                    const encB64 = await FileSystem.readAsStringAsync(result.uri, {
+                        encoding: FileSystem.EncodingType.Base64,
+                    });
+                    const plainBytes = decryptBytes(token, base64ToBytes(encB64));
+                    await FileSystem.writeAsStringAsync(result.uri, bytesToBase64(plainBytes), {
+                        encoding: FileSystem.EncodingType.Base64,
+                    });
                 }
 
                 await saveDownloadedFile(result.uri, nextFile.name);

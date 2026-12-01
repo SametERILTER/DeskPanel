@@ -5,7 +5,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { usePcConnection } from '../../hooks/usePcConnection';
-import { getAuthHeaders } from '../../utils/api';
+import { authFetch } from '../../utils/api';
 
 const SpeakScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
@@ -29,7 +29,7 @@ const SpeakScreen = ({ navigation }) => {
         setIsSending(true);
         try {
             const url = `http://${ipAddress}:${port}/speak?text=${encodeURIComponent(text)}`;
-            const response = await fetch(url, { method: 'GET', headers: getAuthHeaders(token) });
+            const response = await authFetch(url, { method: 'GET' }, token);
 
             if (response.ok) {
                 setText('');
@@ -46,7 +46,7 @@ const SpeakScreen = ({ navigation }) => {
     const handleVolume = async (action) => {
         if (!ipAddress) return;
         try {
-            await fetch(`http://${ipAddress}:${port}${action}`, { method: 'GET', headers: getAuthHeaders(token) });
+            await authFetch(`http://${ipAddress}:${port}${action}`, { method: 'GET' }, token);
         } catch (e) {
             console.error('Volume error:', e);
         }
