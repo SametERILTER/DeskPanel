@@ -16,6 +16,7 @@ import (
 	"image/jpeg"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,6 +75,10 @@ var (
 
 	powrprof            = syscall.NewLazyDLL("powrprof.dll")
 	procSetSuspendState = powrprof.NewProc("SetSuspendState")
+
+	winmm              = syscall.NewLazyDLL("winmm.dll")
+	procTimeBeginPeriod = winmm.NewProc("timeBeginPeriod")
+	procTimeEndPeriod   = winmm.NewProc("timeEndPeriod")
 )
 
 type MEMORYSTATUSEX struct {
@@ -179,7 +184,209 @@ type INPUT struct {
 }
 
 func mouseEvent(flags uint32, dx, dy int32, data uint32) {
-	procMouseEvent.Call(uintptr(flags), uintptr(dx), uintptr(dy), uintptr(data), 0)
+	var in INPUT
+	in.Type = INPUT_MOUSE
+	mi := (*MOUSEINPUT)(unsafe.Pointer(&in.Data[0]))
+	mi.Dx = dx
+	mi.Dy = dy
+	mi.MouseData = data
+	mi.Flags = flags
+	procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), uintptr(unsafe.Sizeof(in)))
+}
+
+// mouseSmoother: ağ paket patlamalarına (Wi-Fi burst) dayanıklı sabit hızlı oynatıcı.
+// Aynı TCP segmentinde arka arkaya (<3ms) gelen paketleri tek patlama sayar,
+// gerçek ağ geliş aralığını ölçer ve bir sonraki paket gelene kadar imleci
+// duraksamadan (sabit hız + yumuşak kuyruk ile) akıcı biçimde ilerletir.
+type mouseSmoother struct {
+	mu               sync.Mutex
+	remX             float64
+	remY             float64
+	velX             float64
+	velY             float64
+	fracX            float64
+	fracY            float64
+	lastArrival      time.Time
+	lastBurstArrival time.Time
+	avgBurstMs       float64
+	avgJitterMs      float64
+	wakeCh           chan struct{}
+	stopCh           chan struct{}
+}
+
+const (
+	smootherTick      = 4 * time.Millisecond // ~250Hz oynatma
+	smootherTickMs    = 4.0
+	smootherIdleAfter = 140 * time.Millisecond
+)
+
+func newMouseSmoother() *mouseSmoother {
+	ms := &mouseSmoother{
+		avgBurstMs:  18.0,
+		avgJitterMs: 6.0,
+		wakeCh:      make(chan struct{}, 1),
+		stopCh:      make(chan struct{}),
+	}
+	go ms.run()
+	return ms
+}
+
+func (ms *mouseSmoother) add(dx, dy float64) {
+	now := time.Now()
+	ms.mu.Lock()
+
+	if !ms.lastArrival.IsZero() {
+		sinceLastMs := float64(now.Sub(ms.lastArrival).Microseconds()) / 1000.0
+		// 3ms'den kısa aralıkla gelen mesajlar aynı TCP/Wi-Fi paket patlamasındandır;
+		// ortalamayı yapay olarak düşürmemesi için yalnızca gerçek patlamalar arası süreyi ölç.
+		if sinceLastMs >= 3.0 {
+			if !ms.lastBurstArrival.IsZero() {
+				burstIv := float64(now.Sub(ms.lastBurstArrival).Microseconds()) / 1000.0
+				if burstIv >= 4.0 && burstIv < 140.0 {
+					if burstIv > 70.0 {
+						burstIv = 70.0
+					}
+					diff := math.Abs(burstIv - ms.avgBurstMs)
+					ms.avgJitterMs = ms.avgJitterMs*0.85 + diff*0.15
+					ms.avgBurstMs = ms.avgBurstMs*0.82 + burstIv*0.18
+				}
+			}
+			ms.lastBurstArrival = now
+		}
+	} else {
+		ms.lastBurstArrival = now
+	}
+	ms.lastArrival = now
+
+	ms.remX += dx
+	ms.remY += dy
+
+	// Oynatma ufku: ortalama geliş süresi + jitter payı (en az 28ms, en çok 75ms)
+	horizonMs := ms.avgBurstMs + 1.8*ms.avgJitterMs + 6.0
+	if horizonMs < 28.0 {
+		horizonMs = 28.0
+	} else if horizonMs > 75.0 {
+		horizonMs = 75.0
+	}
+
+	ticks := horizonMs / smootherTickMs
+	if ticks < 1.0 {
+		ticks = 1.0
+	}
+	ms.velX = ms.remX / ticks
+	ms.velY = ms.remY / ticks
+	ms.mu.Unlock()
+
+	select {
+	case ms.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (ms *mouseSmoother) stop() {
+	close(ms.stopCh)
+}
+
+func computeSmoothStep(vel, rem float64) float64 {
+	absRem := math.Abs(rem)
+	absVel := math.Abs(vel)
+	if absRem < 0.001 {
+		return 0
+	}
+	// Kalan mesafe 2 tick'in altına indiğinde aniden duvara çarpmamak için
+	// yumuşak kuyruk sönümlemesi uygula (bir sonraki paket gecikirse duraksamayı gizler).
+	softCap := absRem * 0.45
+	stepMag := absVel
+	if stepMag > softCap && absRem < absVel*2.2 {
+		stepMag = math.Max(softCap, 0.25)
+	}
+	if stepMag > absRem {
+		stepMag = absRem
+	}
+	if rem < 0 {
+		return -stepMag
+	}
+	return stepMag
+}
+
+func (ms *mouseSmoother) run() {
+	ticker := time.NewTicker(smootherTick)
+	ticker.Stop()
+	active := false
+
+	setHighResTimer := func(enable bool) {
+		if enable {
+			procTimeBeginPeriod.Call(1)
+		} else {
+			procTimeEndPeriod.Call(1)
+		}
+	}
+
+	defer func() {
+		if active {
+			setHighResTimer(false)
+		}
+	}()
+
+	for {
+		if !active {
+			select {
+			case <-ms.stopCh:
+				return
+			case <-ms.wakeCh:
+				active = true
+				setHighResTimer(true)
+				ticker.Reset(smootherTick)
+			}
+		}
+
+		select {
+		case <-ms.stopCh:
+			ticker.Stop()
+			return
+		case <-ms.wakeCh:
+			// add() hızı güncelledi
+		case <-ticker.C:
+			ms.mu.Lock()
+			if math.Abs(ms.remX) < 0.02 && math.Abs(ms.remY) < 0.02 {
+				ms.fracX += ms.remX
+				ms.fracY += ms.remY
+				ms.remX, ms.remY = 0, 0
+				if time.Since(ms.lastArrival) > smootherIdleAfter {
+					ix := int32(math.Round(ms.fracX))
+					iy := int32(math.Round(ms.fracY))
+					ms.fracX, ms.fracY = 0, 0
+					ms.mu.Unlock()
+					if ix != 0 || iy != 0 {
+						mouseEvent(MOUSEEVENTF_MOVE, ix, iy, 0)
+					}
+					ticker.Stop()
+					setHighResTimer(false)
+					active = false
+					continue
+				}
+				ms.mu.Unlock()
+				continue
+			}
+
+			stepX := computeSmoothStep(ms.velX, ms.remX)
+			stepY := computeSmoothStep(ms.velY, ms.remY)
+			ms.remX -= stepX
+			ms.remY -= stepY
+
+			ms.fracX += stepX
+			ms.fracY += stepY
+			ix := int32(math.Trunc(ms.fracX))
+			iy := int32(math.Trunc(ms.fracY))
+			ms.fracX -= float64(ix)
+			ms.fracY -= float64(iy)
+			ms.mu.Unlock()
+
+			if ix != 0 || iy != 0 {
+				mouseEvent(MOUSEEVENTF_MOVE, ix, iy, 0)
+			}
+		}
+	}
 }
 
 func newKeyInput(vk uint16, flags uint32) INPUT {
@@ -1815,6 +2022,16 @@ func main() {
 		}
 		defer conn.Close()
 
+		if tcpConn, ok := conn.UnderlyingConn().(*net.TCPConn); ok {
+			_ = tcpConn.SetNoDelay(true)
+		}
+
+		smoother := newMouseSmoother()
+		defer smoother.stop()
+
+		var wsWriteMu sync.Mutex
+		var lastAck time.Time
+
 		for {
 			messageType, p, err := conn.ReadMessage()
 			if err != nil {
@@ -1828,7 +2045,7 @@ func main() {
 				}
 
 				// Ultra-fast compact text protocol:
-				// "m <dx> <dy>" -> move
+				// "m <dx> <dy>" -> move (sub-pixel float smoothed at 125Hz)
 				// "c <left|right|middle>" -> click
 				// "d <left|right>" -> button down (drag)
 				// "u <left|right>" -> button up (drop)
@@ -1836,43 +2053,55 @@ func main() {
 				if strings.HasPrefix(msg, "m ") {
 					parts := strings.Split(msg, " ")
 					if len(parts) >= 3 {
-						dx, _ := strconv.ParseFloat(parts[1], 64)
-						dy, _ := strconv.ParseFloat(parts[2], 64)
-						mouseEvent(MOUSEEVENTF_MOVE, int32(dx), int32(dy), 0)
+						dx, errX := strconv.ParseFloat(parts[1], 64)
+						dy, errY := strconv.ParseFloat(parts[2], 64)
+						if errX == nil && errY == nil && !math.IsNaN(dx) && !math.IsNaN(dy) {
+							smoother.add(dx, dy)
+							// Mobil Wi-Fi yongasının tek yönlü trafikte PS-Poll uyku moduna
+							// girmesini önlemek için aktif hareket sırasında 45ms'de bir hafif yanıt gönder.
+							if time.Since(lastAck) >= 45*time.Millisecond {
+								lastAck = time.Now()
+								wsWriteMu.Lock()
+								_ = conn.WriteMessage(websocket.TextMessage, []byte("k"))
+								wsWriteMu.Unlock()
+							}
+						}
 					}
 				} else if strings.HasPrefix(msg, "c ") {
 					btn := strings.TrimPrefix(msg, "c ")
 					switch btn {
 					case "left":
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTDOWN), 0, 0, 0, 0)
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTUP), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_LEFTUP, 0, 0, 0)
 					case "right":
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTDOWN), 0, 0, 0, 0)
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTUP), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_RIGHTUP, 0, 0, 0)
 					case "middle":
-						procMouseEvent.Call(uintptr(0x0020), 0, 0, 0, 0) // MOUSEEVENTF_MIDDLEDOWN
-						procMouseEvent.Call(uintptr(0x0040), 0, 0, 0, 0) // MOUSEEVENTF_MIDDLEUP
+						mouseEvent(0x0020, 0, 0, 0) // MOUSEEVENTF_MIDDLEDOWN
+						mouseEvent(0x0040, 0, 0, 0) // MOUSEEVENTF_MIDDLEUP
 					}
 				} else if strings.HasPrefix(msg, "d ") {
 					btn := strings.TrimPrefix(msg, "d ")
 					if btn == "left" {
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTDOWN), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)
 					} else if btn == "right" {
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTDOWN), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0)
 					}
 				} else if strings.HasPrefix(msg, "u ") {
 					btn := strings.TrimPrefix(msg, "u ")
 					if btn == "left" {
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTUP), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_LEFTUP, 0, 0, 0)
 					} else if btn == "right" {
-						procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTUP), 0, 0, 0, 0)
+						mouseEvent(MOUSEEVENTF_RIGHTUP, 0, 0, 0)
 					}
 				} else if strings.HasPrefix(msg, "s ") {
 					deltaStr := strings.TrimPrefix(msg, "s ")
 					delta, _ := strconv.ParseInt(deltaStr, 10, 32)
-					procMouseEvent.Call(uintptr(MOUSEEVENTF_WHEEL), 0, 0, uintptr(int32(delta*120)), 0)
+					mouseEvent(MOUSEEVENTF_WHEEL, 0, 0, uint32(int32(delta*120)))
 				} else if msg == "ping" {
-					conn.WriteMessage(websocket.TextMessage, []byte("pong"))
+					wsWriteMu.Lock()
+					_ = conn.WriteMessage(websocket.TextMessage, []byte("pong"))
+					wsWriteMu.Unlock()
 				} else if strings.HasPrefix(msg, "{") {
 					// Fallback for JSON messages
 					var data struct {
@@ -1885,17 +2114,17 @@ func main() {
 					if json.Unmarshal(p, &data) == nil {
 						switch data.Type {
 						case "move":
-							mouseEvent(MOUSEEVENTF_MOVE, int32(data.Dx), int32(data.Dy), 0)
+							smoother.add(data.Dx, data.Dy)
 						case "click":
 							if data.Button == "right" {
-								procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTDOWN), 0, 0, 0, 0)
-								procMouseEvent.Call(uintptr(MOUSEEVENTF_RIGHTUP), 0, 0, 0, 0)
+								mouseEvent(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0)
+								mouseEvent(MOUSEEVENTF_RIGHTUP, 0, 0, 0)
 							} else {
-								procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTDOWN), 0, 0, 0, 0)
-								procMouseEvent.Call(uintptr(MOUSEEVENTF_LEFTUP), 0, 0, 0, 0)
+								mouseEvent(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)
+								mouseEvent(MOUSEEVENTF_LEFTUP, 0, 0, 0)
 							}
 						case "scroll":
-							procMouseEvent.Call(uintptr(MOUSEEVENTF_WHEEL), 0, 0, uintptr(int32(data.Delta*120)), 0)
+							mouseEvent(MOUSEEVENTF_WHEEL, 0, 0, uint32(int32(data.Delta*120)))
 						}
 					}
 				}

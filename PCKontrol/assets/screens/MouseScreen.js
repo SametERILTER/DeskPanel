@@ -39,14 +39,19 @@ const MouseScreen = ({ navigation }) => {
     const tokenRef = useRef('');
     const reconnectTimerRef = useRef(null);
     const isComponentMounted = useRef(true);
+    const isFocusedRef = useRef(false);
 
     // Hareket & Fizik Motoru Ref'leri
-    const lastMove = useRef({ x: 0, y: 0 });
-    const subpixel = useRef({ x: 0, y: 0 });
+    const lastTouch = useRef({ x: 0, y: 0, id: null, count: 0, time: 0 });
+    const touchStart = useRef({ x: 0, y: 0, maxTouches: 0 });
+    const emaDelta = useRef({ x: 0, y: 0 });
+    const scrollAccum = useRef(0);
     const pendingMove = useRef({ dx: 0, dy: 0 });
-    const rafId = useRef(null);
+    const rafId = useRef(null); // trailing flush timer
+    const lastSendTime = useRef(0);
     const lastHttpSendTime = useRef(0);
     const speedFactorRef = useRef(SPEED_PRESETS[1].factor);
+    const baseUrlRef = useRef('');
 
     // Trackpad Konumu
     const trackpadRef = useRef(null);
@@ -68,7 +73,7 @@ const MouseScreen = ({ navigation }) => {
     // Parmağın çevresinde ızgara üstünde parıldayıp sönen minik grimsi noktacıklar
     const triggerGridDots = (px, py) => {
         const now = Date.now();
-        if (now - lastDotTime.current < 28) return; // 35 FPS pürüzsüz akış
+        if (now - lastDotTime.current < 65) return; // JS thread yükünü düşük tut
         lastDotTime.current = now;
 
         // En yakın ızgara kesişim noktaları
@@ -88,34 +93,30 @@ const MouseScreen = ({ navigation }) => {
             [GRID_STEP, GRID_STEP],
         ];
 
-        // Komşulardan rastgele 2-3 nokta aydınlansın
-        const pickCount = 3;
-        for (let i = 0; i < pickCount; i++) {
-            const randOffset = offsets[Math.floor(Math.random() * offsets.length)];
-            const targetX = snapX + randOffset[0];
-            const targetY = snapY + randOffset[1];
+        const randOffset = offsets[Math.floor(Math.random() * offsets.length)];
+        const targetX = snapX + randOffset[0];
+        const targetY = snapY + randOffset[1];
 
-            const dot = gridDots[dotIndex.current];
-            dotIndex.current = (dotIndex.current + 1) % DOT_COUNT;
+        const dot = gridDots[dotIndex.current];
+        dotIndex.current = (dotIndex.current + 1) % DOT_COUNT;
 
-            dot.x.setValue(targetX);
-            dot.y.setValue(targetY);
-            dot.scale.setValue(1);
-            dot.opacity.setValue(0.75);
+        dot.x.setValue(targetX);
+        dot.y.setValue(targetY);
+        dot.scale.setValue(1);
+        dot.opacity.setValue(0.7);
 
-            Animated.parallel([
-                Animated.timing(dot.opacity, {
-                    toValue: 0,
-                    duration: 380,
-                    useNativeDriver: true,
-                }),
-                Animated.timing(dot.scale, {
-                    toValue: 0.3,
-                    duration: 380,
-                    useNativeDriver: true,
-                }),
-            ]).start();
-        }
+        Animated.parallel([
+            Animated.timing(dot.opacity, {
+                toValue: 0,
+                duration: 340,
+                useNativeDriver: true,
+            }),
+            Animated.timing(dot.scale, {
+                toValue: 0.35,
+                duration: 340,
+                useNativeDriver: true,
+            }),
+        ]).start();
     };
 
     // Hız değiştirme
@@ -134,6 +135,7 @@ const MouseScreen = ({ navigation }) => {
 
         try {
             if (wsRef.current) {
+                wsRef.current.onclose = null;
                 wsRef.current.close();
             }
 
@@ -150,11 +152,13 @@ const MouseScreen = ({ navigation }) => {
                 if (!isComponentMounted.current) return;
                 setWsConnected(false);
                 clearTimeout(reconnectTimerRef.current);
-                reconnectTimerRef.current = setTimeout(() => {
-                    if (isComponentMounted.current) {
-                        connectWebSocket(ip, port, token);
-                    }
-                }, 2500);
+                if (isFocusedRef.current) {
+                    reconnectTimerRef.current = setTimeout(() => {
+                        if (isComponentMounted.current && isFocusedRef.current) {
+                            connectWebSocket(ip, port, token);
+                        }
+                    }, 2500);
+                }
             };
 
             ws.onerror = () => {
@@ -168,23 +172,26 @@ const MouseScreen = ({ navigation }) => {
         }
     }, []);
 
-    const loadSettings = async () => {
+    const loadSettings = useCallback(async () => {
         try {
             const savedIP = await AsyncStorage.getItem('@pc_ip_address');
             const savedPort = await AsyncStorage.getItem('@pc_port') || '9090';
             const savedToken = (await AsyncStorage.getItem('@pc_token'))?.trim() || '';
             tokenRef.current = savedToken;
             if (savedIP && savedPort) {
-                setBaseUrl(`http://${savedIP.trim()}:${savedPort.trim()}`);
+                const url = `http://${savedIP.trim()}:${savedPort.trim()}`;
+                baseUrlRef.current = url;
+                setBaseUrl(url);
                 connectWebSocket(savedIP, savedPort, savedToken);
             }
         } catch {}
-    };
+    }, [connectWebSocket]);
 
     useEffect(() => {
         isComponentMounted.current = true;
 
         const unsubscribeFocus = navigation.addListener('focus', () => {
+            isFocusedRef.current = true;
             try {
                 ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT);
             } catch {}
@@ -197,6 +204,7 @@ const MouseScreen = ({ navigation }) => {
         });
 
         const unsubscribeBlur = navigation.addListener('blur', () => {
+            isFocusedRef.current = false;
             if (Platform.OS === 'android' && NavigationBar?.setVisibilityAsync) {
                 try {
                     NavigationBar.setVisibilityAsync('visible');
@@ -206,92 +214,117 @@ const MouseScreen = ({ navigation }) => {
                 ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
             } catch {}
 
+            clearTimeout(reconnectTimerRef.current);
             if (wsRef.current) {
+                wsRef.current.onclose = null;
                 wsRef.current.close();
                 wsRef.current = null;
             }
-            clearTimeout(reconnectTimerRef.current);
+            setWsConnected(false);
             if (rafId.current) {
-                cancelAnimationFrame(rafId.current);
+                clearTimeout(rafId.current);
                 rafId.current = null;
             }
         });
 
-        loadSettings();
-
         return () => {
             isComponentMounted.current = false;
+            isFocusedRef.current = false;
             unsubscribeFocus();
             unsubscribeBlur();
+            clearTimeout(reconnectTimerRef.current);
             if (wsRef.current) {
+                wsRef.current.onclose = null;
                 wsRef.current.close();
                 wsRef.current = null;
             }
             clearTimeout(reconnectTimerRef.current);
             if (rafId.current) {
-                cancelAnimationFrame(rafId.current);
+                clearTimeout(rafId.current);
                 rafId.current = null;
             }
         };
-    }, [navigation, connectWebSocket]);
+    }, [navigation, loadSettings]);
 
-    // Anlık Paket İletimi
+    // Anlık Paket İletimi (WebSocket float alt-piksel gönderimi)
     const dispatchMouseMove = (dx, dy) => {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(`m ${dx} ${dy}`);
-        } else if (baseUrl) {
+            wsRef.current.send(`m ${dx.toFixed(2)} ${dy.toFixed(2)}`);
+        } else if (baseUrlRef.current) {
             const now = Date.now();
             if (now - lastHttpSendTime.current < 25) return;
             lastHttpSendTime.current = now;
+            const ix = Math.round(dx);
+            const iy = Math.round(dy);
+            if (ix === 0 && iy === 0) return;
             try {
-                fetch(`${baseUrl}/mouse-move?dx=${dx}&dy=${dy}`, { headers: getAuthHeaders(tokenRef.current) });
+                fetch(`${baseUrlRef.current}/mouse-move?dx=${ix}&dy=${iy}`, { headers: getAuthHeaders(tokenRef.current) });
             } catch {}
         }
     };
 
-    // Alt-piksel biriktiricili akıcı hareket hesaplayıcı
-    const queueMouseMove = (rawDx, rawDy) => {
-        const dist = Math.hypot(rawDx, rawDy);
-        const accel = 1 + Math.min(dist * 0.05, 1.4);
+    // Hız (vx, vy = px/ms) bazlı ivmelenme ve zaman aralığından bağımsız EMA
+    const queueMouseMove = (rawDx, rawDy, dtMs) => {
+        const safeDt = Math.max(4, dtMs);
+        const vx = rawDx / safeDt;
+        const vy = rawDy / safeDt;
+        const speed = Math.hypot(vx, vy); // px/ms
+
+        // Hız vektörünü yumuşat (dt değişimlerinden etkilenmez)
+        const emaAlpha = Math.min(0.94, 0.58 + speed * 0.35);
+        emaDelta.current.x = emaAlpha * vx + (1 - emaAlpha) * emaDelta.current.x;
+        emaDelta.current.y = emaAlpha * vy + (1 - emaAlpha) * emaDelta.current.y;
+
+        const smoothDx = emaDelta.current.x * safeDt;
+        const smoothDy = emaDelta.current.y * safeDt;
+
+        // Zamandan bağımsız hassas ivme eğrisi
+        const accel = 1 + Math.min(Math.pow(speed * 0.9, 1.15), 1.6);
         const factor = speedFactorRef.current * accel;
 
-        subpixel.current.x += rawDx * factor;
-        subpixel.current.y += rawDy * factor;
+        pendingMove.current.dx += smoothDx * factor;
+        pendingMove.current.dy += smoothDy * factor;
 
-        const intX = Math.trunc(subpixel.current.x);
-        const intY = Math.trunc(subpixel.current.y);
-
-        if (intX !== 0 || intY !== 0) {
-            subpixel.current.x -= intX;
-            subpixel.current.y -= intY;
-
-            pendingMove.current.dx += intX;
-            pendingMove.current.dy += intY;
-
-            if (!rafId.current) {
-                rafId.current = requestAnimationFrame(() => {
-                    rafId.current = null;
-                    const sendX = pendingMove.current.dx;
-                    const sendY = pendingMove.current.dy;
-                    pendingMove.current.dx = 0;
-                    pendingMove.current.dy = 0;
-
-                    if (sendX !== 0 || sendY !== 0) {
-                        dispatchMouseMove(sendX, sendY);
-                    }
-                });
+        // Render karesine (requestAnimationFrame) bağlı kalmadan hemen gönder;
+        // 6ms'den sık gelen mikro olayları birleştir.
+        const since = Date.now() - lastSendTime.current;
+        if (since >= 6) {
+            if (rafId.current) {
+                clearTimeout(rafId.current);
+                rafId.current = null;
             }
+            flushPendingMove();
+        } else if (!rafId.current) {
+            rafId.current = setTimeout(flushPendingMove, 6 - since);
         }
     };
 
-    const sendMouseScroll = (delta) => {
-        const step = delta > 0 ? 1 : -1;
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(`s ${step}`);
-        } else if (baseUrl) {
-            try {
-                fetch(`${baseUrl}/mouse-scroll?delta=${step}`, { headers: getAuthHeaders(tokenRef.current) });
-            } catch {}
+    const flushPendingMove = () => {
+        rafId.current = null;
+        const sendX = pendingMove.current.dx;
+        const sendY = pendingMove.current.dy;
+        pendingMove.current.dx = 0;
+        pendingMove.current.dy = 0;
+
+        if (Math.abs(sendX) > 0.02 || Math.abs(sendY) > 0.02) {
+            lastSendTime.current = Date.now();
+            dispatchMouseMove(sendX, sendY);
+        }
+    };
+
+    const sendMouseScroll = (deltaY) => {
+        scrollAccum.current += deltaY;
+        const threshold = 14;
+        while (Math.abs(scrollAccum.current) >= threshold) {
+            const step = scrollAccum.current > 0 ? 1 : -1;
+            scrollAccum.current -= step * threshold;
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                wsRef.current.send(`s ${step}`);
+            } else if (baseUrlRef.current) {
+                try {
+                    fetch(`${baseUrlRef.current}/mouse-scroll?delta=${step}`, { headers: getAuthHeaders(tokenRef.current) });
+                } catch {}
+            }
         }
     };
 
@@ -302,9 +335,9 @@ const MouseScreen = ({ navigation }) => {
 
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
             wsRef.current.send(`c ${button}`);
-        } else if (baseUrl) {
+        } else if (baseUrlRef.current) {
             try {
-                fetch(`${baseUrl}/mouse-click?button=${button}`, { headers: getAuthHeaders(tokenRef.current) });
+                fetch(`${baseUrlRef.current}/mouse-click?button=${button}`, { headers: getAuthHeaders(tokenRef.current) });
             } catch {}
         }
     };
@@ -336,50 +369,108 @@ const MouseScreen = ({ navigation }) => {
             onShouldBlockNativeResponder: () => true,
 
             onPanResponderGrant: (evt) => {
-                lastMove.current = { x: 0, y: 0 };
+                const touches = evt.nativeEvent.touches || [];
+                const t0 = touches[0];
+                const now = Date.now();
+                lastTouch.current = {
+                    x: t0 ? t0.pageX : 0,
+                    y: t0 ? t0.pageY : 0,
+                    id: t0 ? t0.identifier : null,
+                    count: touches.length,
+                    time: now,
+                };
+                touchStart.current = {
+                    x: t0 ? t0.pageX : 0,
+                    y: t0 ? t0.pageY : 0,
+                    maxTouches: touches.length,
+                };
+                emaDelta.current = { x: 0, y: 0 };
+                scrollAccum.current = 0;
+                pendingMove.current = { dx: 0, dy: 0 };
+
                 const coords = getTouchCoords(evt);
                 if (coords) {
                     triggerGridDots(coords.x, coords.y);
                 }
             },
-            onPanResponderMove: (evt, gestureState) => {
-                const touches = evt.nativeEvent.touches;
+            onPanResponderMove: (evt) => {
+                const touches = evt.nativeEvent.touches || [];
+                if (touches.length === 0) return;
 
-                // Parmak hareket ettikçe ızgara noktalarını parıldat
+                const t0 = touches[0];
+                const now = Date.now();
+                touchStart.current.maxTouches = Math.max(touchStart.current.maxTouches, touches.length);
+
                 const coords = getTouchCoords(evt);
                 if (coords) {
                     triggerGridDots(coords.x, coords.y);
                 }
 
-                if (touches && touches.length === 2) {
-                    const dy = gestureState.dy - lastMove.current.y;
-                    if (Math.abs(dy) > 2) {
+                // Parmak sayısı veya aktif parmak kimliği değiştiyse sıçramayı önlemek için yeniden referans al
+                if (lastTouch.current.count !== touches.length || lastTouch.current.id !== t0.identifier) {
+                    lastTouch.current = {
+                        x: t0.pageX,
+                        y: t0.pageY,
+                        id: t0.identifier,
+                        count: touches.length,
+                        time: now,
+                    };
+                    emaDelta.current = { x: 0, y: 0 };
+                    return;
+                }
+
+                const dx = t0.pageX - lastTouch.current.x;
+                const dy = t0.pageY - lastTouch.current.y;
+                const dtMs = Math.max(4, Math.min(50, now - lastTouch.current.time));
+
+                lastTouch.current = {
+                    x: t0.pageX,
+                    y: t0.pageY,
+                    id: t0.identifier,
+                    count: touches.length,
+                    time: now,
+                };
+
+                if (touches.length === 2) {
+                    if (Math.abs(dy) > 0.2) {
                         sendMouseScroll(dy);
                     }
-                } else {
-                    const dx = gestureState.dx - lastMove.current.x;
-                    const dy = gestureState.dy - lastMove.current.y;
-
+                } else if (touches.length === 1) {
                     if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
-                        queueMouseMove(dx, dy);
+                        queueMouseMove(dx, dy, dtMs);
                     }
                 }
-
-                lastMove.current = { x: gestureState.dx, y: gestureState.dy };
             },
             onPanResponderRelease: (evt, gestureState) => {
-                if (Math.abs(gestureState.dx) < 6 && Math.abs(gestureState.dy) < 6) {
-                    if (evt.nativeEvent.changedTouches && evt.nativeEvent.changedTouches.length === 2) {
+                if (rafId.current) {
+                    clearTimeout(rafId.current);
+                    rafId.current = null;
+                }
+                flushPendingMove();
+
+                const movedDist = Math.hypot(gestureState.dx, gestureState.dy);
+                if (movedDist < 7) {
+                    if (touchStart.current.maxTouches >= 2 || (evt.nativeEvent.changedTouches && evt.nativeEvent.changedTouches.length >= 2)) {
                         sendMouseClick('right');
                     } else {
                         sendMouseClick('left');
                     }
                 }
-            }
+                emaDelta.current = { x: 0, y: 0 };
+                scrollAccum.current = 0;
+                pendingMove.current = { dx: 0, dy: 0 };
+                lastTouch.current.count = 0;
+            },
+            onPanResponderTerminate: () => {
+                emaDelta.current = { x: 0, y: 0 };
+                scrollAccum.current = 0;
+                pendingMove.current = { dx: 0, dy: 0 };
+                lastTouch.current.count = 0;
+            },
         })
-    , [baseUrl]);
+    , []);
 
-    const isConnected = wsConnected || !!baseUrl;
+    const isConnected = wsConnected;
     const statusLabel = isConnected ? (t('home.status_connected') || 'Bağlı') : (t('home.status_disconnected') || 'Bağlantı Yok');
 
     return (
