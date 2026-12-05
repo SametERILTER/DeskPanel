@@ -528,7 +528,7 @@ func speak(text string) {
 	psCommand := fmt.Sprintf(`
 		$text = "%s"
 		$url = "https://translate.google.com/translate_tts?ie=UTF-8&q=" + [uri]::EscapeDataString($text) + "&tl=tr&client=tw-ob"
-		$file = "$env:TEMP\pckontrol_voice.mp3"
+		$file = "$env:TEMP\deskpanel_voice.mp3"
 		Invoke-WebRequest -Uri $url -OutFile $file -ErrorAction SilentlyContinue
 		Start-Sleep -Milliseconds 100
 		Add-Type -AssemblyName presentationCore
@@ -709,6 +709,14 @@ func getAuthFilePath() string {
 	if err != nil {
 		return "auth.json"
 	}
+	return filepath.Join(cfgDir, "DeskPanel", "auth.json")
+}
+
+func getLegacyAuthFilePath() string {
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
 	return filepath.Join(cfgDir, "PCKontrol", "auth.json")
 }
 
@@ -722,6 +730,19 @@ func loadOrCreateAuthToken() string {
 		var cfg authConfig
 		if json.Unmarshal(data, &cfg) == nil && len(cfg.Token) >= 32 {
 			return cfg.Token
+		}
+	}
+
+	if legacyPath := getLegacyAuthFilePath(); legacyPath != "" {
+		if data, err := os.ReadFile(legacyPath); err == nil {
+			var cfg authConfig
+			if json.Unmarshal(data, &cfg) == nil && len(cfg.Token) >= 32 {
+				if dir := filepath.Dir(authPath); dir != "." {
+					_ = os.MkdirAll(dir, 0700)
+				}
+				_ = os.WriteFile(authPath, data, 0600)
+				return cfg.Token
+			}
 		}
 	}
 
@@ -2433,15 +2454,15 @@ func main() {
 	serverLocalIP = localIP
 
 	asciiArt := `
-██████╗  ██████╗     ██████╗ ██████╗ ███╗   ██╗████████╗██████╗  ██████╗ ██╗     
-██╔══██╗██╔════╝    ██╔════╝██╔═══██╗████╗  ██║╚══██╔══╝██╔══██╗██╔═══██╗██║     
-██████╔╝██║         ██║     ██║   ██║██╔██╗ ██║   ██║   ██████╔╝██║   ██║██║     
-██╔═══╝ ██║         ██║     ██║   ██║██║╚██╗██║   ██║   ██╔══██╗██║   ██║██║     
-██║     ╚██████╗    ╚██████╗╚██████╔╝██║ ╚████║   ██║   ██║  ██║╚██████╔╝███████╗
-╚═╝      ╚═════╝     ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝   ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚══════╝                                                                                                                                                                                                  
+██████╗ ███████╗███████╗██╗  ██╗██████╗  █████╗ ███╗   ██╗███████╗██╗     
+██╔══██╗██╔════╝██╔════╝██║ ██╔╝██╔══██╗██╔══██╗████╗  ██║██╔════╝██║     
+██║  ██║█████╗  ███████╗█████╔╝ ██████╔╝███████║██╔██╗ ██║█████╗  ██║     
+██║  ██║██╔══╝  ╚════██║██╔═██╗ ██╔═══╝ ██╔══██║██║╚██╗██║██╔══╝  ██║     
+██████╔╝███████╗███████║██║  ██╗██║     ██║  ██║██║ ╚████║███████╗███████╗
+╚═════╝ ╚══════╝╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝
 `
 	fmt.Println(asciiArt)
-	fmt.Printf("PC Control Server Started\n")
+	fmt.Printf("DeskPanel Server Started\n")
 	fmt.Printf("Listening Port: %s\n", port)
 	fmt.Printf("IP Address: %s\n", localIP)
 	fmt.Printf("Auth Token: %s\n", authToken)
@@ -2453,10 +2474,10 @@ func main() {
 		WhiteChar: qrterminal.WHITE,
 		QuietZone: 1,
 	}
-	qrData := fmt.Sprintf("pckontrol://%s:%s?token=%s", localIP, port, authToken)
+	qrData := fmt.Sprintf("deskpanel://%s:%s?token=%s", localIP, port, authToken)
 	qrterminal.GenerateWithConfig(qrData, qrConfig)
 
-	fmt.Println("Open the PC Control app on your phone and scan the QR code.")
+	fmt.Println("Open the DeskPanel app on your phone and scan the QR code.")
 
 	err = http.ListenAndServe("0.0.0.0:"+port, enableCORS(authMiddleware(encryptionMiddleware(mux))))
 	if err != nil {

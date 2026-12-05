@@ -1,4 +1,4 @@
-# PC Kontrol - Uzaktan Bilgisayar Kontrol Sistemi
+# DeskPanel - Uzaktan Bilgisayar Kontrol Sistemi
 
 <p align="center">
   <img src="PCKontrol/screenshots/87ac75ce-376e-4599-9cbb-55f16c598512.jpeg" width="600" />
@@ -6,7 +6,7 @@
 
 [English Version (README.md)](README.md)
 
-PCKontrol, modern yazılım teknolojileri kullanarak Windows işletim sistemli bilgisayarların mobil cihazlar üzerinden tam yetkiyle yönetilmesini sağlayan açık kaynaklı bir projedir. Bu sistem, özellikle yatağınızdan veya koltuğunuzdan kalkmadan bilgisayarınızı yönetmenize, medya içeriklerini kontrol etmenize ve dosya transferi yapmanıza olanak tanır.
+DeskPanel, modern yazılım teknolojileri kullanarak Windows işletim sistemli bilgisayarların mobil cihazlar üzerinden tam yetkiyle yönetilmesini sağlayan açık kaynaklı bir projedir. Bu sistem, özellikle yatağınızdan veya koltuğunuzdan kalkmadan bilgisayarınızı yönetmenize, medya içeriklerini kontrol etmenize ve dosya transferi yapmanıza olanak tanır.
 
 ## Proje Hakkında
 

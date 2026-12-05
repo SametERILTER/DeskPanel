@@ -108,9 +108,10 @@ export function parseQrConnectionData(raw) {
     const trimmed = (raw || '').trim();
     if (!trimmed) return null;
 
-    if (trimmed.startsWith('pckontrol://')) {
+    const scheme = ['deskpanel://', 'pckontrol://'].find((s) => trimmed.toLowerCase().startsWith(s));
+    if (scheme) {
         try {
-            const withoutScheme = trimmed.slice('pckontrol://'.length);
+            const withoutScheme = trimmed.slice(scheme.length);
             const [hostPort, queryStr = ''] = withoutScheme.split('?');
             const parts = hostPort.split(':');
             if (parts.length !== 2 || !parts[0].includes('.')) return null;

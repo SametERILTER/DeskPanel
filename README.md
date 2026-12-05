@@ -1,4 +1,4 @@
-# PC Control - Remote PC Control System
+# DeskPanel - Remote PC Control System
 
 <p align="center">
   <img src="PCKontrol/screenshots/87ac75ce-376e-4599-9cbb-55f16c598512.jpeg" width="600" />
@@ -6,7 +6,7 @@
 
 [Türkçe Versiyon (README_TR.md)](README_TR.md)
 
-PCKontrol is an open-source project that enables full remote management of Windows-based computers via mobile devices using modern software technologies. This system allows you to manage your computer, control media content, and perform file transfers without leaving your bed or sofa.
+DeskPanel is an open-source project that enables full remote management of Windows-based computers via mobile devices using modern software technologies. This system allows you to manage your computer, control media content, and perform file transfers without leaving your bed or sofa.
 
 ## About the Project
 

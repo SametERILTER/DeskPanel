@@ -252,7 +252,7 @@ const HomeScreen = ({ navigation }) => {
             >
                 <View style={[styles.headerBar, { paddingTop: topInset + 14 }]}>
                     <View style={styles.brandContainer}>
-                        <Text style={styles.brandTitle}>PCCONTROL</Text>
+                        <Text style={styles.brandTitle}>DESKPANEL</Text>
                     </View>
                     <TouchableOpacity
                         style={styles.headerActionBtn}
