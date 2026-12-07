@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Animated, Alert, Modal } from 'react-native';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Modal } from 'react-native';
 import { FontAwesome5, Octicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -27,10 +27,12 @@ const HomeScreen = ({ navigation }) => {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const [isConnected, setIsConnected] = useState(false);
+    const [isReadyToRender, setIsReadyToRender] = useState(false);
     const [pcIp, setPcIp] = useState('');
     const [pcPort, setPcPort] = useState('');
     const [ping, setPing] = useState('--');
     const pingTimerRef = useRef(null);
+    const readyTimerRef = useRef(null);
 
     const [connModalVisible, setConnModalVisible] = useState(false);
 
@@ -66,14 +68,21 @@ const HomeScreen = ({ navigation }) => {
         );
     };
 
-    const checkConnection = async () => {
+    const checkConnection = useCallback(async () => {
         try {
-            const ip = await AsyncStorage.getItem('@pc_ip_address');
-            const port = await AsyncStorage.getItem('@pc_port') || '9090';
+            const ip = (await AsyncStorage.getItem('@pc_ip_address'))?.trim() || '';
+            const port = (await AsyncStorage.getItem('@pc_port'))?.trim() || '9090';
             const token = (await AsyncStorage.getItem('@pc_token'))?.trim() || '';
             if (ip && port) {
                 setPcIp(ip);
                 setPcPort(port);
+
+                if (!readyTimerRef.current) {
+                    readyTimerRef.current = setTimeout(() => {
+                        setIsReadyToRender(true);
+                    }, 180);
+                }
+
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 2000);
 
@@ -101,8 +110,13 @@ const HomeScreen = ({ navigation }) => {
         } catch {
             setIsConnected(false);
             setPing('--');
+        } finally {
+            if (readyTimerRef.current) {
+                clearTimeout(readyTimerRef.current);
+            }
+            setIsReadyToRender(true);
         }
-    };
+    }, []);
 
     useEffect(() => {
         let orientationTimer = null;
@@ -112,7 +126,7 @@ const HomeScreen = ({ navigation }) => {
             }, 60);
             checkConnection();
             clearInterval(pingTimerRef.current);
-            pingTimerRef.current = setInterval(checkConnection, 5000);
+            pingTimerRef.current = setInterval(checkConnection, 3000);
         });
         const unsubBlur = navigation.addListener('blur', () => {
             if (orientationTimer) clearTimeout(orientationTimer);
@@ -120,11 +134,12 @@ const HomeScreen = ({ navigation }) => {
         });
         return () => {
             if (orientationTimer) clearTimeout(orientationTimer);
+            if (readyTimerRef.current) clearTimeout(readyTimerRef.current);
             unsubscribe();
             unsubBlur();
             clearInterval(pingTimerRef.current);
         };
-    }, [navigation]);
+    }, [navigation, checkConnection]);
 
     const topInset = Math.max(insets.top, 16);
     const gradientHeight = topInset + 82;
@@ -134,114 +149,146 @@ const HomeScreen = ({ navigation }) => {
             <StatusBar style="light" />
 
             {/* Kaydırılabilir İçerik (Header ve gradient altından yukarı kayar) */}
-            <ScrollView
-                style={styles.content}
-                showsVerticalScrollIndicator={false}
-                bounces={true}
-                contentContainerStyle={[
-                    styles.scrollContent,
-                    {
-                        paddingTop: topInset + 66,
-                        paddingBottom: Math.max(insets.bottom, 16) + 100
-                    }
-                ]}
-            >
-                {/* Grimsi Cihaz Durum Kartı (Bordersız) */}
-                <TouchableOpacity
-                    style={styles.statusCard}
-                    onPress={openConnModal}
-                    activeOpacity={0.75}
+            {isReadyToRender && (
+                <ScrollView
+                    style={styles.content}
+                    showsVerticalScrollIndicator={false}
+                    bounces={true}
+                    contentContainerStyle={[
+                        styles.scrollContent,
+                        !isConnected && styles.offlineScrollContent,
+                        {
+                            paddingTop: topInset + 66,
+                            paddingBottom: Math.max(insets.bottom, 16) + (isConnected ? 100 : 28),
+                        }
+                    ]}
                 >
-                    <View style={styles.statusMainRow}>
-                        <View style={styles.deviceIconBox}>
-                            <FontAwesome5
-                                name="desktop"
-                                size={17}
-                                color={isConnected ? '#22C55E' : '#717684'}
-                            />
-                        </View>
-                        <View style={styles.statusTextCol}>
-                            <View style={styles.statusTitleRow}>
-                                <Text style={styles.statusTitle}>
-                                    {isConnected ? t('home.connected') : t('home.disconnected')}
+                    <View style={!isConnected && styles.offlineWrapper}>
+                        {isConnected ? (
+                            <>
+                                {/* Grimsi Cihaz Durum Kartı (Bordersız) */}
+                                <TouchableOpacity
+                                    style={styles.statusCard}
+                                    onPress={openConnModal}
+                                    activeOpacity={0.75}
+                                >
+                                    <View style={styles.statusMainRow}>
+                                        <View style={styles.deviceIconBox}>
+                                            <FontAwesome5
+                                                name="desktop"
+                                                size={17}
+                                                color="#22C55E"
+                                            />
+                                        </View>
+                                        <View style={styles.statusTextCol}>
+                                            <View style={styles.statusTitleRow}>
+                                                <Text style={styles.statusTitle}>
+                                                    {t('home.connected')}
+                                                </Text>
+                                                <View style={[styles.statusDot, { backgroundColor: '#22C55E' }]} />
+                                            </View>
+                                            <Text style={styles.statusSubtitle} numberOfLines={1}>
+                                                {`${pcIp} • ${ping}`}
+                                            </Text>
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.statusRightCol}>
+                                        <TouchableOpacity
+                                            style={styles.reconnectBtn}
+                                            onPress={checkConnection}
+                                            activeOpacity={0.7}
+                                        >
+                                            <FontAwesome5 name="sync-alt" size={12} color="#A0A5AF" />
+                                        </TouchableOpacity>
+                                        <FontAwesome5 name="chevron-right" size={11} color="#5D6270" style={{ marginLeft: 8 }} />
+                                    </View>
+                                </TouchableOpacity>
+
+                                {/* Öne Çıkan: Deck Mode (Grimsi Hero Kartı) */}
+                                <View style={styles.sectionHeader}>
+                                    <Text style={styles.sectionTitle}>{t('home.featured')}</Text>
+                                </View>
+
+                                <TouchableOpacity
+                                    style={styles.heroCard}
+                                    onPress={() => navigation.navigate('Deck')}
+                                    activeOpacity={0.8}
+                                >
+                                    <View style={styles.heroBodyRow}>
+                                        <View style={styles.heroIconBox}>
+                                            <FontAwesome5 name="th-large" size={20} color="#FFFFFF" />
+                                        </View>
+                                        <View style={styles.heroTextCol}>
+                                            <Text style={styles.heroTitle}>Deck Mode</Text>
+                                            <Text style={styles.heroDesc} numberOfLines={2}>
+                                                {t('home.deck_desc')}
+                                            </Text>
+                                        </View>
+                                        <View style={styles.heroArrowCircle}>
+                                            <FontAwesome5 name="arrow-right" size={12} color="#CBD5E1" />
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.heroFooter}>
+                                        <Octicons name="apps" size={12} color="#7E8492" style={{ marginRight: 6 }} />
+                                        <Text style={styles.heroFooterText}>{t('home.deck_footer')}</Text>
+                                    </View>
+                                </TouchableOpacity>
+
+                                {/* Araçlar Grid */}
+                                <View style={styles.sectionHeader}>
+                                    <Text style={styles.sectionTitle}>{t('home.tools')}</Text>
+                                </View>
+
+                                <View style={styles.toolsGrid}>
+                                    {FEATURES.map((feat) => (
+                                        <TouchableOpacity
+                                            key={feat.id}
+                                            style={styles.toolCard}
+                                            onPress={() => navigation.navigate(feat.id)}
+                                            activeOpacity={0.7}
+                                        >
+                                            <FontAwesome5 name={feat.icon} size={23} color={feat.color} style={styles.toolIcon} />
+                                            <Text style={styles.toolLabel} numberOfLines={2}>
+                                                {t(feat.label)}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+                            </>
+                        ) : (
+                            <View style={styles.offlineContainer}>
+                                <FontAwesome5
+                                    name="desktop"
+                                    size={36}
+                                    color="#4B4F5C"
+                                    style={styles.offlineIcon}
+                                />
+
+                                <Text style={styles.offlineTitle}>
+                                    {t('home.offline_title')}
                                 </Text>
-                                <View style={[
-                                    styles.statusDot,
-                                    { backgroundColor: isConnected ? '#22C55E' : '#717684' }
-                                ]} />
+
+                                <Text style={styles.offlineDesc}>
+                                    {pcIp
+                                        ? t('home.offline_desc_unreachable', { ip: pcIp })
+                                        : t('home.offline_desc_unpaired')}
+                                </Text>
+
+                                <TouchableOpacity
+                                    style={styles.primaryConnectBtn}
+                                    onPress={() => navigation.navigate('QrScanner')}
+                                    activeOpacity={0.8}
+                                >
+                                    <FontAwesome5 name="qrcode" size={14} color="#080808" style={{ marginRight: 8 }} />
+                                    <Text style={styles.primaryConnectBtnText}>{t('home.scan_qr_btn')}</Text>
+                                </TouchableOpacity>
                             </View>
-                            <Text style={styles.statusSubtitle} numberOfLines={1}>
-                                {isConnected
-                                    ? `${pcIp} • ${ping}`
-                                    : (pcIp || t('home.ip_not_set'))}
-                            </Text>
-                        </View>
+                        )}
                     </View>
-
-                    <View style={styles.statusRightCol}>
-                        <TouchableOpacity
-                            style={styles.reconnectBtn}
-                            onPress={checkConnection}
-                            activeOpacity={0.7}
-                        >
-                            <FontAwesome5 name="sync-alt" size={12} color="#A0A5AF" />
-                        </TouchableOpacity>
-                        <FontAwesome5 name="chevron-right" size={11} color="#5D6270" style={{ marginLeft: 8 }} />
-                    </View>
-                </TouchableOpacity>
-
-                {/* Öne Çıkan: Deck Mode (Grimsi Hero Kartı) */}
-                <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>{t('home.featured')}</Text>
-                </View>
-
-                <TouchableOpacity
-                    style={styles.heroCard}
-                    onPress={() => navigation.navigate('Deck')}
-                    activeOpacity={0.8}
-                >
-                    <View style={styles.heroBodyRow}>
-                        <View style={styles.heroIconBox}>
-                            <FontAwesome5 name="th-large" size={20} color="#FFFFFF" />
-                        </View>
-                        <View style={styles.heroTextCol}>
-                            <Text style={styles.heroTitle}>Deck Mode</Text>
-                            <Text style={styles.heroDesc} numberOfLines={2}>
-                                {t('home.deck_desc')}
-                            </Text>
-                        </View>
-                        <View style={styles.heroArrowCircle}>
-                            <FontAwesome5 name="arrow-right" size={12} color="#CBD5E1" />
-                        </View>
-                    </View>
-
-                    <View style={styles.heroFooter}>
-                        <Octicons name="apps" size={12} color="#7E8492" style={{ marginRight: 6 }} />
-                        <Text style={styles.heroFooterText}>{t('home.deck_footer')}</Text>
-                    </View>
-                </TouchableOpacity>
-
-                {/* Araçlar Grid */}
-                <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>{t('home.tools')}</Text>
-                </View>
-
-                <View style={styles.toolsGrid}>
-                    {FEATURES.map((feat) => (
-                        <TouchableOpacity
-                            key={feat.id}
-                            style={styles.toolCard}
-                            onPress={() => navigation.navigate(feat.id)}
-                            activeOpacity={0.7}
-                        >
-                            <FontAwesome5 name={feat.icon} size={23} color={feat.color} style={styles.toolIcon} />
-                            <Text style={styles.toolLabel} numberOfLines={2}>
-                                {t(feat.label)}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
-                </View>
-            </ScrollView>
+                </ScrollView>
+            )}
 
             {/* Status Bar & Header Üst Gradient Overlay */}
             <LinearGradient
@@ -335,14 +382,16 @@ const HomeScreen = ({ navigation }) => {
                                 </View>
                             </View>
 
-                            <TouchableOpacity
-                                style={styles.disconnectBtn}
-                                onPress={handleDisconnect}
-                                activeOpacity={0.7}
-                            >
-                                <FontAwesome5 name="unlink" size={13} color="#EF4444" style={{ marginRight: 8 }} />
-                                <Text style={styles.disconnectBtnText}>{t('home.disconnect_title')}</Text>
-                            </TouchableOpacity>
+                            {Boolean(pcIp) && (
+                                <TouchableOpacity
+                                    style={styles.disconnectBtn}
+                                    onPress={handleDisconnect}
+                                    activeOpacity={0.7}
+                                >
+                                    <FontAwesome5 name="unlink" size={13} color="#EF4444" style={{ marginRight: 8 }} />
+                                    <Text style={styles.disconnectBtnText}>{t('home.disconnect_title')}</Text>
+                                </TouchableOpacity>
+                            )}
                         </View>
                     </View>
                 </View>
@@ -403,6 +452,54 @@ const styles = StyleSheet.create({
     scrollContent: {
         paddingHorizontal: 18,
         paddingTop: 16,
+    },
+    offlineScrollContent: {
+        flexGrow: 1,
+    },
+    offlineWrapper: {
+        flex: 1,
+        justifyContent: 'center',
+    },
+
+    // ── Bağlı Değil (Offline) Ekranı ──────────────────────────────────────────
+    offlineContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 24,
+    },
+    offlineIcon: {
+        marginBottom: 18,
+    },
+    offlineTitle: {
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 19,
+        textAlign: 'center',
+        letterSpacing: -0.2,
+        marginBottom: 8,
+    },
+    offlineDesc: {
+        color: '#7E8492',
+        fontFamily: 'PlusJakartaSans_400Regular',
+        fontSize: 13.5,
+        lineHeight: 20,
+        textAlign: 'center',
+        maxWidth: 280,
+        marginBottom: 24,
+    },
+    primaryConnectBtn: {
+        height: 46,
+        paddingHorizontal: 22,
+        borderRadius: 14,
+        backgroundColor: '#FFFFFF',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    primaryConnectBtnText: {
+        color: '#080808',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 13.5,
     },
 
     // ── Durum Kartı (Cihaz Bağlantısı) ────────────────────────────────────────

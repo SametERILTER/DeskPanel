@@ -32,7 +32,11 @@
     "status": "Durum",
     "status_connected": "Bağlı",
     "status_disconnected": "Bağlı Değil",
-    "deck_footer": "Özelleştirilebilir tuş panelleri ve kısayollar"
+    "deck_footer": "Özelleştirilebilir tuş panelleri ve kısayollar",
+    "offline_title": "Bilgisayar Bağlı Değil",
+    "offline_desc_unpaired": "Bilgisayarınızda DeskPanel'i başlatıp QR kodu okutarak bağlanabilirsiniz.",
+    "offline_desc_unreachable": "{{ip}} adresindeki bilgisayara şu an ulaşılamıyor.",
+    "scan_qr_btn": "QR Kod ile Bağlan"
   },
   "settings": {
     "title": "AYARLAR",

@@ -32,7 +32,11 @@
     "status": "Status",
     "status_connected": "Connected",
     "status_disconnected": "Disconnected",
-    "deck_footer": "Customizable key panels and shortcuts"
+    "deck_footer": "Customizable key panels and shortcuts",
+    "offline_title": "No Computer Connected",
+    "offline_desc_unpaired": "Start DeskPanel on your PC and scan the QR code to connect.",
+    "offline_desc_unreachable": "Cannot reach the computer at {{ip}} right now.",
+    "scan_qr_btn": "Connect via QR Code"
   },
   "settings": {
     "title": "SETTINGS",
