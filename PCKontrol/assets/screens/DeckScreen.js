@@ -709,7 +709,7 @@ const DeckScreen = ({ navigation }) => {
                 }
             ]}>
 
-                {/* Sol: CPU, RAM & Pil */}
+                {/* Sol: CPU & RAM */}
                 <View style={styles.topBarLeft}>
                     <View style={styles.statChip}>
                         <FontAwesome5 name="microchip" size={10} color="#717684" style={styles.statIcon} />
@@ -721,6 +721,20 @@ const DeckScreen = ({ navigation }) => {
                         <Text style={styles.statLabel}>RAM</Text>
                         <Text style={styles.statValue}>{ram}%</Text>
                     </View>
+                </View>
+
+                {/* Orta: IP + Bağlantı */}
+                <TouchableOpacity style={styles.topBarCenter} onPress={openConnModal} activeOpacity={0.7}>
+                    <View style={[styles.connDot, { backgroundColor: isConnected ? '#22C55E' : '#EF4444' }]} />
+                    <Text style={styles.ipText}>{displayIp}</Text>
+                    <Text style={[styles.connText, { color: isConnected ? '#22C55E' : '#EF4444' }]}>
+                        {isConnected ? t('home.status_connected') : t('home.status_disconnected')}
+                    </Text>
+                    <FontAwesome5 name="chevron-down" size={9} color="#717684" style={{ marginLeft: 6 }} />
+                </TouchableOpacity>
+
+                {/* Sağ: Pil + Kilit + Geri */}
+                <View style={styles.topBarRight}>
                     {hasBattery && (() => {
                         const lvl = parseInt(battery, 10) || 0;
                         const batIcon = batteryCharging
@@ -740,26 +754,12 @@ const DeckScreen = ({ navigation }) => {
                                 ? '#EF4444'
                                 : '#22C55E';
                         return (
-                            <View style={[styles.statChip, { marginLeft: 8 }]}>
+                            <View style={styles.batteryChip}>
                                 <FontAwesome5 name={batIcon} size={10} color={batColor} style={styles.statIcon} />
-                                <Text style={styles.statValue}>{battery}%</Text>
+                                <Text style={styles.batteryText}>{battery}%</Text>
                             </View>
                         );
                     })()}
-                </View>
-
-                {/* Orta: IP + Bağlantı */}
-                <TouchableOpacity style={styles.topBarCenter} onPress={openConnModal} activeOpacity={0.7}>
-                    <View style={[styles.connDot, { backgroundColor: isConnected ? '#22C55E' : '#EF4444' }]} />
-                    <Text style={styles.ipText}>{displayIp}</Text>
-                    <Text style={[styles.connText, { color: isConnected ? '#22C55E' : '#EF4444' }]}>
-                        {isConnected ? t('home.status_connected') : t('home.status_disconnected')}
-                    </Text>
-                    <FontAwesome5 name="chevron-down" size={9} color="#717684" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
-
-                {/* Sağ: Kilit + Geri */}
-                <View style={styles.topBarRight}>
                     <TouchableOpacity style={styles.lockBtn} onPress={handleLock} activeOpacity={0.7}>
                         <FontAwesome5 name="lock" size={12} color="#9CA0AC" />
                     </TouchableOpacity>
@@ -1203,6 +1203,20 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'flex-end',
         gap: 8,
+    },
+    batteryChip: {
+        height: 32,
+        paddingHorizontal: 10,
+        borderRadius: 10,
+        backgroundColor: '#1E1F24',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    batteryText: {
+        color: '#FFFFFF',
+        fontFamily: 'PlusJakartaSans_700Bold',
+        fontSize: 11,
     },
     lockBtn: {
         width: 32,

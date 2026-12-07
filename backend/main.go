@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1531,6 +1532,19 @@ func getMediaInfo() string {
 }
 
 func main() {
+	if !ensureSingleInstance() {
+		return
+	}
+	initEarlyConsole()
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigChan
+		removeTrayIcon()
+		os.Exit(0)
+	}()
+
 	port := "9090"
 	mux := http.NewServeMux()
 
@@ -2461,26 +2475,36 @@ func main() {
 ██████╔╝███████╗███████║██║  ██╗██║     ██║  ██║██║ ╚████║███████╗███████╗
 ╚═════╝ ╚══════╝╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝
 `
-	fmt.Println(asciiArt)
-	fmt.Printf("DeskPanel Server Started\n")
-	fmt.Printf("Listening Port: %s\n", port)
-	fmt.Printf("IP Address: %s\n", localIP)
-	fmt.Printf("Auth Token: %s\n", authToken)
+	printBannerAndQR := func() {
+		fmt.Println(asciiArt)
+		fmt.Printf("DeskPanel Server Started\n")
+		fmt.Printf("Listening Port: %s\n", port)
+		fmt.Printf("IP Address: %s\n", localIP)
+		fmt.Printf("Auth Token: %s\n", authToken)
 
-	qrConfig := qrterminal.Config{
-		Level:     qrterminal.L,
-		Writer:    os.Stdout,
-		BlackChar: qrterminal.BLACK,
-		WhiteChar: qrterminal.WHITE,
-		QuietZone: 1,
+		qrConfig := qrterminal.Config{
+			Level:     qrterminal.L,
+			Writer:    os.Stdout,
+			BlackChar: qrterminal.BLACK,
+			WhiteChar: qrterminal.WHITE,
+			QuietZone: 1,
+		}
+		qrData := fmt.Sprintf("deskpanel://%s:%s?token=%s", localIP, port, authToken)
+		qrterminal.GenerateWithConfig(qrData, qrConfig)
+
+		fmt.Println("Open the DeskPanel app on your phone and scan the QR code.")
+		fmt.Println("Tip: Minimize (_) this window to hide DeskPanel to the Windows System Tray.")
 	}
-	qrData := fmt.Sprintf("deskpanel://%s:%s?token=%s", localIP, port, authToken)
-	qrterminal.GenerateWithConfig(qrData, qrConfig)
 
-	fmt.Println("Open the DeskPanel app on your phone and scan the QR code.")
+	printBannerAndQR()
+	startSystemTray(localIP, port, printBannerAndQR)
 
 	err = http.ListenAndServe("0.0.0.0:"+port, enableCORS(authMiddleware(encryptionMiddleware(mux))))
 	if err != nil {
+		removeTrayIcon()
+		if ownsConsoleWindow {
+			showFatalErrorBox(fmt.Sprintf("Sunucu %s portunda başlatılamadı:\n%v", port, err))
+		}
 		log.Fatal("Failed to start server: ", err)
 	}
 }
