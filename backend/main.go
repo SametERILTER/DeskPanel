@@ -1018,9 +1018,8 @@ func encryptionMiddleware(next http.Handler) http.Handler {
 			r.ContentLength = int64(len(plainBytes))
 		}
 
-		// For /download: encrypt file body only when X-Encrypt-Body: 1 is requested;
-		// otherwise stream directly via http.ServeFile to avoid buffering huge files in RAM.
-		if r.URL.Path == "/download" && r.Header.Get("X-Encrypt-Body") != "1" {
+		// For /download and /screenshot: avoid buffering/encrypting large binary/base64 payloads in pure-JS.
+		if (r.URL.Path == "/download" && r.Header.Get("X-Encrypt-Body") != "1") || r.URL.Path == "/screenshot" {
 			next.ServeHTTP(w, r)
 			return
 		}

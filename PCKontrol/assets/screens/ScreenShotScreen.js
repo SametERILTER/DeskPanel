@@ -135,7 +135,8 @@ const ScreenShotScreen = ({ navigation }) => {
                 if (isMountedRef.current) setIsConnected(false);
                 return;
             }
-            const data = await response.json();
+            const rawText = await response.text();
+            const data = JSON.parse(rawText.replace(/[\u0000-\u001F]+/g, ''));
             if (data && data.image && isMountedRef.current) {
                 const mime = data.mime || 'image/jpeg';
                 rawBase64Ref.current = data.image;
